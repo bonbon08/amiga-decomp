@@ -5,7 +5,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from . import decompile, disasm, emu, gfx, hunk, pack, port, sound, turrican2, unpack, viewer
+from . import decompile, disasm, emu, flux, gfx, hunk, pack, port, sound, turrican2, unpack, viewer
 from .adf import FS_NAMES, Adf, AdfError, safe_relpath
 
 
@@ -250,8 +250,20 @@ def add_program_args(s) -> None:
 
 
 def cmd_port(a) -> int:
-    exe = port.port(Path(a.adf), Path(a.out), [Path(i) for i in a.input or []], a.frames, a.play)
-    print(f"Fertig: {exe} {a.adf}")
+    exe = port.port([Path(d) for d in a.adf], Path(a.out), [Path(i) for i in a.input or []], a.frames, a.play)
+    print(f"Fertig: {exe} {shlex.join(a.adf)}")
+    return 0
+
+
+def cmd_flux(a) -> int:
+    for name in a.scp:
+        src = Path(name)
+        dst = (Path(a.out) if a.out else src.parent) / f"{src.stem}.adf"
+        if dst.exists() and not a.force:
+            raise flux.FluxError(f"{dst} gibt es schon (--force ueberschreibt)")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(flux.convert(src.read_bytes()))
+        print(dst)
     return 0
 
 
@@ -263,7 +275,7 @@ def cmd_aga(a) -> int:
 
 def cmd_bundle(a) -> int:
     path = lambda p: Path(p) if p else None
-    exe = port.bundle(Path(a.adf), Path(a.learned), Path(a.out), path(a.profile), path(a.pack), shlex.split(a.options))
+    exe = port.bundle([Path(d) for d in a.adf], Path(a.learned), Path(a.out), path(a.profile), path(a.pack), shlex.split(a.options))
     print(f"Fertig: {exe} ({exe.stat().st_size / 1e6:.1f} MB)")
     return 0
 
@@ -353,12 +365,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_decompile)
 
     s = sub.add_parser("port", help="Spiel nach C uebersetzen und als Linux-Programm bauen")
-    s.add_argument("adf")
+    s.add_argument("adf", nargs="+", help="Diskette, bei mehreren alle in Reihenfolge")
     s.add_argument("-o", "--out", default="out/port")
     s.add_argument("--input", action="append", help="Eingabeskript fuer einen Messlauf (mehrfach moeglich)")
     s.add_argument("--frames", type=int, default=3000, help="Laenge der Messlaeufe in Bildern (50 je Sekunde)")
     s.add_argument("--play", action="store_true", help="Messlauf im Fenster selbst spielen")
     s.set_defaults(func=cmd_port)
+
+    s = sub.add_parser("flux", help="Rohabtastungen (.scp) in erweitertes ADF umwandeln, mitsamt Kopierschutzspuren")
+    s.add_argument("scp", nargs="+")
+    s.add_argument("-o", "--out", help="Zielordner (sonst neben der Quelle)")
+    s.add_argument("--force", action="store_true", help="vorhandene Dateien ueberschreiben")
+    s.set_defaults(func=cmd_flux)
 
     s = sub.add_parser("aga", help="Spiel fuer AGA-Amigas (68020, bis vier Disketten) als eine Programmdatei bauen")
     s.add_argument("adf", nargs="+", help="Disketten in der Reihenfolge DF0 bis DF3")
@@ -366,7 +384,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_aga)
 
     s = sub.add_parser("bundle", help="Uebersetztes Spiel als eine einzige Programmdatei bauen (Diskette, Profil, SDL inklusive)")
-    s.add_argument("adf")
+    s.add_argument("adf", nargs="+", help="Diskette, bei mehreren alle in Reihenfolge")
     s.add_argument("--learned", default="out/port", help="Ausgabeordner von 'port' mit den Messlaeufen")
     s.add_argument("-o", "--out", required=True, help="Name der fertigen Programmdatei")
     s.add_argument("--profile", help="Profildatei fuer Breitbild und Hinweise")
@@ -386,7 +404,7 @@ def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
     try:
         return a.func(a)
-    except (AdfError, gfx.GfxError, hunk.HunkError, decompile.GhidraError, emu.EmuError, port.PortError, pack.PackError, sound.SoundError, OSError) as e:
+    except (AdfError, gfx.GfxError, hunk.HunkError, decompile.GhidraError, emu.EmuError, port.PortError, pack.PackError, sound.SoundError, flux.FluxError, OSError) as e:
         print(f"Fehler: {e}", file=sys.stderr)
         return 1
     except BrokenPipeError:

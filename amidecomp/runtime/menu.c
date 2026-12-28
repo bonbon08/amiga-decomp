@@ -58,10 +58,10 @@ void ui_banner(SDL_Renderer *r, const char *s) {
 
 /* -- Inhalt ------------------------------------------------------------ */
 enum { M_RESUME, M_H1, M_FULL, M_ASPECT, M_INTEGER, M_WIDE, M_HD, M_SMOOTH, M_SKY, M_H2, M_VOLUME, M_AUDIO, M_TONE,
-       M_H3, M_SOURCE, M_KEYS, M_PAD, M_PORT, M_AUTO, M_H4, M_SLOT, M_SAVE, M_LOAD, M_RESTART, M_QUIT, M_N };
+       M_H3, M_SOURCE, M_KEYS, M_PAD, M_PORT, M_AUTO, M_H4, M_DISK, M_SLOT, M_SAVE, M_LOAD, M_RESTART, M_QUIT, M_N };
 static const char *label[M_N] = {"Weiterspielen", "Bild", "Vollbild", "Seitenverhältnis", "Nur ganze Vielfache", "Breitbild (mehr Level)", "Auflösung",
     "Kanten glätten", "Himmel glätten", "Ton", "Lautstärke", "Ausgabegerät", "Testton abspielen", "Steuerung", "Eingabegerät", "Tastatur belegen",
-    "Controller belegen", "Joystick-Anschluss", "Dauerfeuer", "Spiel", "Speicherplatz", "Stand speichern", "Stand laden", "Neu starten", "Beenden"};
+    "Controller belegen", "Joystick-Anschluss", "Dauerfeuer", "Spiel", "Diskette in DF0", "Speicherplatz", "Stand speichern", "Stand laden", "Neu starten", "Beenden"};
 static int header(int i) { return page == PAGE_MAIN && (i == M_H1 || i == M_H2 || i == M_H3 || i == M_H4); }
 static int rows(void) { return page == PAGE_MAIN ? M_N : A_N + 2; }
 static void value(int i, char *o, int n) {
@@ -87,6 +87,7 @@ static void value(int i, char *o, int n) {
         break; }
     case M_PAD: snprintf(o, n, "%s", pad_current() ? pad_current()->name : "keiner angeschlossen"); break;
     case M_AUTO: if (set.autofire) snprintf(o, n, "%d Schuss/s", fire_rates[set.autofire]); else snprintf(o, n, "%s", no); break;
+    case M_DISK: snprintf(o, n, "%d von %d: %s", disk_current() + 1, disk_count(), disk_name(disk_current())); break;
     case M_SLOT: state_label(set.slot, o, n); break;
     case M_PORT: snprintf(o, n, "%s", set.port1 ? "1 (Maus)" : "2 (üblich)"); break;
     }
@@ -120,6 +121,7 @@ static int change(int i, int d) {
     case M_SOURCE: step_source(d); return DO_NOTHING;
     case M_PORT: set.port1 ^= 1; return DO_NOTHING;
     case M_AUTO: set.autofire = (set.autofire + d + 4) % 4; return DO_NOTHING;
+    case M_DISK: disk_swap((disk_current() + d + disk_count()) % disk_count()); return DO_NOTHING;
     case M_SLOT: set.slot = (set.slot - 1 + d + SLOTS) % SLOTS + 1; return DO_NOTHING;
     case M_WIDE:
         if (!rm_has_profile()) { snprintf(note, sizeof note, "Breitbild braucht ein Profil für das Spiel (--profile)."); return DO_NOTHING; }

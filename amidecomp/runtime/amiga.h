@@ -30,7 +30,11 @@ typedef struct { const char *name; const u8 *data, *end; } Embedded;
 extern const Embedded embedded[];
 extern const char *const embedded_args[];
 FILE *res_open(const char *path, const char *mode);
-int disk_insert(int drive, const char *path);
+int disk_insert(const char *path);
+int disk_count(void);
+int disk_current(void);                      /* Nummer der Diskette in DF0 */
+const char *disk_name(int k);
+void disk_swap(int k);                       /* Diskette k nach DF0 */
 void amiga_boot(void);
 void amiga_frame(void);          /* rechnet genau ein Halbbild */
 extern int fire_rate;                        /* Dauerfeuer von der Befehlszeile, Schuesse je Sekunde */

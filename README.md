@@ -102,7 +102,9 @@ Optionen des fertigen Programms: `--frames N` (ohne Fenster), `--shots DIR --eve
 `--input DATEI`, `--interpret`, `--verify N` (jeden N-ten Block gegen den Interpreter rechnen), `--real-disk`.
 Tasten: Pfeile, Strg = Feuer, F11 = Vollbild; Gamepads werden erkannt.
 
-Grenzen: OCS/PAL, 1 MB Chip-RAM, CPU-Zeit auf Rasterzeilen genau, keine Kollisionsregister, Schreiben auf
+Getestet mit Turrican II (alle fünf Welten) und drei Trackloader-Demos, alle ohne Anpassung am Code.
+
+Grenzen: Disketten, die AmigaDOS oder Workbench brauchen, laufen nicht. OCS/PAL, 1 MB Chip-RAM, CPU-Zeit auf Rasterzeilen genau, keine Kollisionsregister, Schreiben auf
 Diskette wird nur quittiert.
 
 ### Remaster-Optionen

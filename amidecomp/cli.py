@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import gfx, viewer
+from . import disasm, gfx, hunk, viewer
 from .adf import FS_NAMES, Adf, AdfError, safe_relpath
 
 
@@ -119,6 +119,58 @@ def cmd_view(a) -> int:
     return 0
 
 
+BOOT_BASE = 0x70000
+
+
+def iter_programs(a):
+    """(Name, Programm, Anfangszustand) fuer alle Programme der Eingabe."""
+    path = Path(a.input)
+    if a.raw:
+        entries = a.entry or [a.base]
+        yield path.name, hunk.raw_program(path.read_bytes(), a.base, entries), None
+        return
+    if path.suffix.lower() in (".adf", ".adz"):
+        adf = Adf.open(path)
+        if adf.boot.has_code:
+            # Das Kickstart springt an Offset 12, a6 = SysBase
+            yield ("bootblock", hunk.raw_program(adf.data[:1024], BOOT_BASE, [BOOT_BASE + 12]),
+                   {"a6": ("lib", disasm.EXEC)})
+        if not adf.has_filesystem:
+            return
+    for name, data in iter_inputs(path):
+        if hunk.is_hunk(data):
+            try:
+                yield name, hunk.load(data), None
+            except hunk.HunkError as e:
+                print(f"Warnung: {name}: {e}", file=sys.stderr)
+        elif path.is_file() and path.suffix.lower() not in (".adf", ".adz"):
+            raise hunk.HunkError("Keine AmigaDOS-Ladedatei, fuer Rohdaten --raw --base --entry angeben")
+
+
+def cmd_disasm(a) -> int:
+    out = Path(a.out)
+    count = 0
+    for name, prog, state in iter_programs(a):
+        an = disasm.analyze(prog, state)
+        target = out / f"{name}.asm"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(disasm.listing(an, name), encoding="utf-8")
+        count += 1
+        packed = ", vermutlich gepackt" if disasm.looks_packed(prog) else ""
+        print(f"{target}: {len(an.functions)} Funktionen, "
+              f"{an.named_calls}/{an.os_calls} OS-Aufrufe benannt{packed}")
+    print(f"{count} Programme disassembliert")
+    return 0
+
+
+def add_program_args(s) -> None:
+    num = lambda v: int(v, 0)
+    s.add_argument("input", help="ADF, Ordner oder Programmdatei")
+    s.add_argument("--raw", action="store_true", help="Datei als reinen 68000-Code behandeln")
+    s.add_argument("--base", type=num, default=0x10000, help="Ladeadresse fuer --raw")
+    s.add_argument("--entry", type=num, action="append", help="Einstiegsadresse fuer --raw (mehrfach moeglich)")
+
+
 def _warnings(adf: Adf) -> int:
     for w in adf.warnings:
         print(f"Warnung: {w}", file=sys.stderr)
@@ -167,6 +219,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("input")
     s.add_argument("-o", "--out", default="view.html")
     s.set_defaults(func=cmd_view)
+
+    s = sub.add_parser("disasm", help="68000-Programme disassemblieren")
+    add_program_args(s)
+    s.add_argument("-o", "--out", default="out/asm")
+    s.set_defaults(func=cmd_disasm)
     return p
 
 
@@ -174,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
     try:
         return a.func(a)
-    except (AdfError, gfx.GfxError, OSError) as e:
+    except (AdfError, gfx.GfxError, hunk.HunkError, OSError) as e:
         print(f"Fehler: {e}", file=sys.stderr)
         return 1
     except BrokenPipeError:

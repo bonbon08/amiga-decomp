@@ -21,6 +21,9 @@ amidecomp gfx disk.adf -o bilder    # alle erkannten Bilder als PNG
 amidecomp view datei -o view.html   # rohe Bitplanes im Browser durchsuchen
 amidecomp copper datei              # Copperlisten (Paletten) suchen
 amidecomp planes datei -W 320 -H 256 -d 5 --offset 0x1234 -o bild.png
+
+amidecomp disasm disk.adf -o asm    # alle Programme und den Bootblock
+amidecomp disasm --raw code.bin --base 0x40000 --entry 0x40010
 ```
 
 `gfx` erkennt IFF-ILBM (auch HAM, EHB, 24 Bit), PBM, Workbench-Icons und das
@@ -28,11 +31,26 @@ LZHUF-gepackte PIK-Format von Space 1889, dazu ILBMs mitten in anderen Daten.
 Rohe Bitplanes haben keinen Kopf: Position, Breite und Farbtiefe findet man mit
 `view`, der Viewer zeigt dann den passenden `planes`-Befehl an.
 
+### Disassembler
+
+Er folgt dem Kontrollfluss ab dem Programmstart, den Symbolen, den
+Library-Tabellen (RomTag) und relozierten Zeigern. Alles nicht Erreichte bleibt
+als Daten stehen. Hardware-Register und OS-Aufrufe stehen als Kommentar dahinter:
+
+- `exec/OpenLibrary(...)`: die Library ist aus dem Datenfluss bekannt
+- `... ?`: die Library ist aus einem Strukturfeld geraten
+- `LVO -306 (Library unbekannt)`: nicht bestimmbar
+
+Gepackte Programme werden erkannt, aber nicht entpackt. Overlays werden nicht
+analysiert. Die Ausgabe ist zum Lesen gedacht und nicht auf Reassemblierung
+geprüft. `lvo.json` ist aus den FD-Dateien von
+[amitools](https://github.com/cnvogelg/amitools) erzeugt.
+
 ## Stand
 
 - [x] 1. ADF lesen (OFS/FFS, Links, Prüfsummen, Bootblock, `.adz`)
 - [x] 2. Grafik: IFF/ILBM und rohe Bitplanes nach PNG
-- [ ] 3. Hunk-Loader und Disassembler
+- [x] 3. Hunk-Loader und Disassembler
 - [ ] 4. Pseudo-C über Ghidra
 
 Nicht unterstützt: Long-Filename-Disketten (DOS\6, DOS\7) und Extended ADF.

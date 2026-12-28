@@ -193,7 +193,8 @@ Packs contain original graphics and do not belong in the repository.
 - [x] 6. 68000 → C translator with a generic Amiga runtime
 - [x] 7. Remaster options: widescreen, HD, gradients, graphics packs
 
-Not supported: long filename disks (DOS\6, DOS\7) and Extended ADF.
+The runtime reads Extended ADF (`UAE--ADF`) including raw tracks; the tool extracts files from it for Turrican II only.
+Not supported: long filename disks (DOS\6, DOS\7) and the newer `UAE-1ADF` form.
 
 ## Tests
 

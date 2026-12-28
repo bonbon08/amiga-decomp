@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import decompile, disasm, emu, gfx, hunk, turrican2, unpack, viewer
+from . import decompile, disasm, emu, gfx, hunk, port, turrican2, unpack, viewer
 from .adf import FS_NAMES, Adf, AdfError, safe_relpath
 
 
@@ -228,6 +228,12 @@ def add_program_args(s) -> None:
     s.add_argument("--entry", type=num, action="append", help="Einstiegsadresse fuer --raw (mehrfach moeglich)")
 
 
+def cmd_port(a) -> int:
+    exe = port.port(Path(a.adf), Path(a.out), [Path(i) for i in a.input or []], a.frames, a.play)
+    print(f"Fertig: {exe} {a.adf}")
+    return 0
+
+
 def _warnings(adf: Adf) -> int:
     for w in adf.warnings:
         print(f"Warnung: {w}", file=sys.stderr)
@@ -294,6 +300,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--ghidra", help="Ghidra-Ordner (sonst GHIDRA_INSTALL_DIR oder .tools/)")
     s.add_argument("-v", "--verbose", action="store_true", help="Ghidra-Ausgabe zeigen")
     s.set_defaults(func=cmd_decompile)
+
+    s = sub.add_parser("port", help="Spiel nach C uebersetzen und als Linux-Programm bauen")
+    s.add_argument("adf")
+    s.add_argument("-o", "--out", default="out/port")
+    s.add_argument("--input", action="append", help="Eingabeskript fuer einen Messlauf (mehrfach moeglich)")
+    s.add_argument("--frames", type=int, default=3000, help="Laenge der Messlaeufe in Bildern (50 je Sekunde)")
+    s.add_argument("--play", action="store_true", help="Messlauf im Fenster selbst spielen")
+    s.set_defaults(func=cmd_port)
     return p
 
 
@@ -301,7 +315,7 @@ def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
     try:
         return a.func(a)
-    except (AdfError, gfx.GfxError, hunk.HunkError, decompile.GhidraError, emu.EmuError, OSError) as e:
+    except (AdfError, gfx.GfxError, hunk.HunkError, decompile.GhidraError, emu.EmuError, port.PortError, OSError) as e:
         print(f"Fehler: {e}", file=sys.stderr)
         return 1
     except BrokenPipeError:

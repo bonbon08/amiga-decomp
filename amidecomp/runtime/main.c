@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include "amiga.h"
+#include "remaster.h"
 int window_main(const char *title, int scale);
 
 static void shot(const char *dir, int n) {
@@ -10,6 +11,12 @@ static void shot(const char *dir, int n) {
     snprintf(name, sizeof name, "%s/%06d.ppm", dir, n);
     FILE *f = fopen(name, "wb");
     if (!f) return;
+    if (rm_scale) {
+        fprintf(f, "P6\n%d %d\n255\n", rm_w, rm_h);
+        for (int i = 0; i < rm_w * rm_h; i++) { u8 c[3] = {rm_out[i] >> 16, rm_out[i] >> 8, rm_out[i]}; fwrite(c, 1, 3, f); }
+        fclose(f);
+        return;
+    }
     fprintf(f, "P6\n%d %d\n255\n", FB_W, FB_H * 2);
     static u8 row[FB_W * 3];
     for (int y = 0; y < FB_H * 2; y++) {
@@ -35,7 +42,7 @@ static void load_script(const char *path) {
 }
 int main(int argc, char **argv) {
     int frames = 0, every = 0, scale = 1;
-    const char *disk = 0, *shots = 0, *learn = 0, *wav = 0, *dump = 0;
+    const char *disk = 0, *shots = 0, *learn = 0, *wav = 0, *dump = 0, *gfx = 0;
     for (int i = 1; i < argc; i++) {
 #define ARG(n) (!strcmp(argv[i], n) && i + 1 < argc)
         if (ARG("--frames")) frames = atoi(argv[++i]);
@@ -47,12 +54,21 @@ int main(int argc, char **argv) {
         else if (ARG("--dump")) dump = argv[++i];
         else if (ARG("--verify")) verify_every = atoi(argv[++i]);
         else if (ARG("--scale")) scale = atoi(argv[++i]);
+        else if (ARG("--hd")) rm_scale = atoi(argv[++i]);
+        else if (ARG("--pack")) { if (!rm_pack(argv[++i])) { fprintf(stderr, "Paket %s nicht lesbar\n", argv[i]); return 1; } }
+        else if (ARG("--profile")) { if (!rm_profile(argv[++i])) { fprintf(stderr, "Profil %s nicht lesbar\n", argv[i]); return 1; } }
+        else if (ARG("--dump-gfx")) { gfx = argv[++i]; rm_dump_start(); }
+        else if (!strcmp(argv[i], "--wide")) rm_wide = 1;
+        else if (!strcmp(argv[i], "--smooth-sky")) rm_sky = 1;
+        else if (!strcmp(argv[i], "--smooth")) rm_smooth = 1;
         else if (!strcmp(argv[i], "--interpret")) use_translated = 0;
         else if (!strcmp(argv[i], "--real-disk")) turbo_disk = 0;
         else if (!strcmp(argv[i], "-v")) verbose = 1;
         else disk = argv[i];
     }
     if (!disk || !disk_insert(0, disk)) { fprintf(stderr, "Aufruf: %s DISK.adf [Optionen]\n", argv[0]); return 1; }
+    if (rm_scale < 0 || rm_scale > 6) { fprintf(stderr, "--hd 1 bis 6\n"); return 1; }
+    rm_init();
     recomp_init();
     if (learn) trace_start();
     amiga_boot();
@@ -85,6 +101,7 @@ int main(int argc, char **argv) {
                (unsigned long long)hash, cpu.pc, (unsigned long long)n_interp, (unsigned long long)n_native);
     }
     if (verify_every) printf("Geprueft %llu Bloecke, %llu Abweichungen\n", (unsigned long long)n_verified, (unsigned long long)n_verify_bad);
+    if (gfx) rm_dump_save(gfx);
     if (learn) trace_save(learn);
     if (dump) { FILE *f = fopen(dump, "wb"); if (f) { fwrite(ram, 1, RAM_SIZE, f); fclose(f); } }
     return rc;

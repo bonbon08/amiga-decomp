@@ -1,0 +1,14 @@
+# Turrican II: Kachelkarte fuer den Breitbildmodus. Alle Zahlen hexadezimal.
+# match: Profil gilt, solange diese Bytes im Speicher stehen (Anfang der Zeichenroutine)
+match 1616 21c8229a21c9016e21ca229e
+map_ptr 16e
+tiles_ptr 229a
+map_w 22a2
+map_h 22a4
+cam_col 17e
+cam_row 180
+tile_w 20
+tile_h 20
+planes 4
+# Bildpuffer des Spielfelds; Zeilen aus anderen Puffern (Statusleiste) werden nicht erweitert
+screens 5aa40 80000

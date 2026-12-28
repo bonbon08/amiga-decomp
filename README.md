@@ -1,5 +1,7 @@
 # amiga-decomp
 
+**Deutsch** | [English](README.en.md)
+
 Zerlegt Amiga-Disketten-Images (ADF): Dateien extrahieren, Grafik nach PNG
 wandeln, 68000-Code disassemblieren und über Ghidra nach Pseudo-C übersetzen.
 

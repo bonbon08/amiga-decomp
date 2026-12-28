@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import disasm, gfx, hunk, viewer
+from . import decompile, disasm, gfx, hunk, viewer
 from .adf import FS_NAMES, Adf, AdfError, safe_relpath
 
 
@@ -163,6 +163,25 @@ def cmd_disasm(a) -> int:
     return 0
 
 
+def cmd_decompile(a) -> int:
+    ghidra = decompile.find_ghidra(a.ghidra)
+    out = Path(a.out)
+    items = []
+    for name, prog, state in iter_programs(a):
+        if a.only and not any(o.lower() in name.lower() for o in a.only):
+            continue
+        items.append((name, disasm.analyze(prog, state), out / f"{name}.c"))
+    if not items:
+        print("Keine passenden Programme gefunden")
+        return 1
+    print(f"{len(items)} Programme an Ghidra uebergeben ...", flush=True)
+    failed = False
+    for line in decompile.decompile(items, ghidra, a.verbose):
+        failed |= line.startswith("AMIDECOMP-FEHLER")
+        print(line.removeprefix("AMIDECOMP").lstrip(" -"))
+    return int(failed)
+
+
 def add_program_args(s) -> None:
     num = lambda v: int(v, 0)
     s.add_argument("input", help="ADF, Ordner oder Programmdatei")
@@ -224,6 +243,14 @@ def build_parser() -> argparse.ArgumentParser:
     add_program_args(s)
     s.add_argument("-o", "--out", default="out/asm")
     s.set_defaults(func=cmd_disasm)
+
+    s = sub.add_parser("decompile", help="Pseudo-C ueber Ghidra erzeugen")
+    add_program_args(s)
+    s.add_argument("-o", "--out", default="out/c")
+    s.add_argument("--only", action="append", help="nur Programme, deren Name diesen Text enthaelt")
+    s.add_argument("--ghidra", help="Ghidra-Ordner (sonst GHIDRA_INSTALL_DIR oder .tools/)")
+    s.add_argument("-v", "--verbose", action="store_true", help="Ghidra-Ausgabe zeigen")
+    s.set_defaults(func=cmd_decompile)
     return p
 
 
@@ -231,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
     try:
         return a.func(a)
-    except (AdfError, gfx.GfxError, hunk.HunkError, OSError) as e:
+    except (AdfError, gfx.GfxError, hunk.HunkError, decompile.GhidraError, OSError) as e:
         print(f"Fehler: {e}", file=sys.stderr)
         return 1
     except BrokenPipeError:

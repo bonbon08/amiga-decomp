@@ -14,3 +14,42 @@ planes 4
 screens 5aa40 80000
 # hint: von bis bytes text - Hinweis, solange der Prozessor dort steht (Trainermenue der Apex-Fassung)
 hint 300bc 30600 203900dff004 Pfeil runter halten bis START GAME AT LEVEL 1, dann Strg oder Enter (dieses Menü hat keinen Ton)
+# Objektliste, Schuesse (Liste, Anzahl, Grafiktabelle), Feinverschiebung, Bildpuffer (Anfang, Groesse, Anzahl)
+objects 12e
+shots 9b90 3d96 42d6
+fine 18a 18c
+buffers 5b040 c000 2
+# Eingriffe im Breitbild: Gegner entstehen und verschwinden ausserhalb des breiteren Bildes.
+# Aktivierung ($59D4): Bereich 3 Kacheln weiter links beginnen, Fenster x -80..400 statt etwa 0..350
+code fe000 4cb80003017e57406a0270004e75
+code fe010 59416a0272005d404e75
+patch 59d4 4cb80003017e 4eb9000fe000
+patch 5a46 d042 9042
+patch 5a4e d47c002c d47c0036
+patch 5a56 59416a027200 4eb9000fe010
+# Entfernen erst bei x <= -96 oder x >= 416 (vorher -32 und 400)
+patch 7ac6 b07cffe0 b07cffa0
+patch 7ad6 b07c0190 b07c01a0
+patch 7d54 b07cffe0 b07cffa0
+patch 7d60 b07c0190 b07c01a0
+# Schuesse und Truemmer bis x = 368 statt 336
+patch 3fc4 b07c0150 b07c0170
+patch 67aa b07c0150 b07c0170
+patch 3ea6 b07c0150 b07c0170
+patch 49d0 b07c0150 b07c0170
+# Nachgeladener Levelcode: Befehlsfolgen mit dem alten rechten Rand (336) auf den neuen (376) umstellen
+level 20000 2c000
+# sichtbar nur bei x < 336
+find b07c01505ded001c b07c01785ded001c
+find 0c6d015000185ded001c 0c6d017800185ded001c
+find b07c01506d0651ed001c b07c01786d0651ed001c
+# am rechten Rand entstehen oder dort auf den Auftritt warten
+find 3b7c01500018 3b7c01780018
+find 323c01504841 323c01784841
+find 323c015074033b40 323c017874033b40
+find 0c6d015000186f06556d0018 0c6d017800186f06556d0018
+# nach rechts hinausfliegen
+find 0c6d015000186d044ef8011a 0c6d017800186d044ef8011a
+find 0c6d0150001863044ef8011a 0c6d0178001863044ef8011a
+# allgemeines Entfernen (-32..400), wie in der Hauptroutine
+find b07cffe06f14b27cffe06f0eb07c01906c08 b07cffa06f14b27cffe06f0eb07c01a06c08

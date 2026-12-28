@@ -112,6 +112,7 @@ static Line lines[LINES];
 void rm_fetch(int n, u32 p0, int x0, int words, int hires, int planes, int inter) {
     Line *l = &lines[n];
     l->plane0 = p0; l->inter = inter; l->planes = planes; l->hires = hires;
+    if (rm_wide) rm_objects_show(p0);
     if (hires || !rm_shadow) return;
     for (int i = 0; i < words * 16; i++) {
         int x = x0 / 2 + i;
@@ -194,6 +195,7 @@ int rm_profile(const char *path) {
             for (tip.n = 0; tip.n < 32 && sscanf(hex + tip.n * 2, "%2x", &b) == 1; tip.n++) { tip.bytes[tip.n] = b; if (!hex[tip.n * 2 + 2]) { tip.n++; break; } }
             line[strcspn(line, "\r\n")] = 0;
             snprintf(tip.text, sizeof tip.text, "%s", line + used);
+        } else if (rm_objects_profile(line)) {
         } else if (sscanf(line, "%31s %x %x", key, &a, &b) >= 2 && key[0] != '#') {
 #define K(name) if (!strcmp(key, #name)) prof.name = a
             K(map_ptr); K(tiles_ptr); K(map_w); K(map_h); K(cam_col); K(cam_row); K(tile_w); K(tile_h); K(planes);
@@ -237,6 +239,7 @@ static int match_score(int wx, int wy, int top, int bottom, int hs, int he) {
         }
     return all < 20 ? 0 : hit * 1000 / all;
 }
+void rm_camera(int *x, int *y) { *x = (i16)R16(prof.cam_col) * (int)prof.tile_w; *y = (i16)R16(prof.cam_row) * (int)prof.tile_h; }
 static void track(int top, int bottom, int hs, int he) {
     static int px, py, rest;
     world.valid = 0;
@@ -277,6 +280,7 @@ void rm_set(int scale, int wide, int sky, int smooth) {
     if (pack) scale = pack_scale;
     if (!scale && (wide || sky || smooth || dumping)) scale = smooth ? 4 : 1;
     if (scale > 6) scale = 6;
+    if (!wide && prof.ok && !memcmp(ram + prof.match, prof.bytes, prof.n)) rm_patches(0, 0);
     if (scale > rm_scale || !rm_out) {
         u32 *o = calloc((size_t)456 * 286 * (scale ? scale * scale : 1), sizeof *o);
         if (!o) return;
@@ -287,6 +291,16 @@ void rm_set(int scale, int wide, int sky, int smooth) {
 }
 static u32 src_px[290][460], base[290][460];
 static u8 is_bg[290][460];
+static struct { int x, y, cw, ch, y0, ptop, pbottom, x0; } at;
+static void plot_object(int wx, int wy, int v) {      /* Weltlage nach Bildlage; nur ausserhalb des alten Fensters */
+    int x = wx + at.x, y = wy + at.y;
+    if (x < 0 || x >= at.cw || y < 0 || y >= at.ch) return;
+    const Line *l = &lines[at.y0 + y];
+    int px = x + at.x0;
+    if (at.y0 + y < at.ptop || at.y0 + y >= at.pbottom || !playfield(l)) return;
+    if (px >= l->hs && px < l->he) return;
+    base[y][x] = l->pal[v]; is_bg[y][x] = 0; src_px[y][x] = 0;
+}
 static int mod(int hd, int cur, int ref) {   /* Blenden und Blitze des Spiels auf die HD-Farbe uebertragen */
     if (cur == ref) return hd;
     int v = cur < ref ? hd * cur / ref : 255 - (255 - hd) * (255 - cur) / (256 - ref);
@@ -355,6 +369,7 @@ void rm_frame(void) {
         if (n > most) most = n, grad = i;
     }
     if (rm_wide) track(ptop, pbottom, hs, he);
+    if (prof.ok && !memcmp(ram + prof.match, prof.bytes, prof.n)) rm_patches(rm_wide, world.valid);
 
     for (int y = 0; y < ch; y++) {
         const Line *l = &lines[y0 + y];
@@ -374,6 +389,10 @@ void rm_frame(void) {
             }
             base[y][x] = c;
         }
+    }
+    if (rm_wide && world.valid) {
+        at.x = hs - x0 - world.x; at.y = ptop - y0 - world.y; at.cw = cw; at.ch = ch; at.y0 = y0; at.x0 = x0; at.ptop = ptop; at.pbottom = pbottom;
+        rm_objects_draw(world.x + x0 - hs, world.x + x0 - hs + cw, plot_object);
     }
     /* beobachtete Grafiken fuer Pakete sammeln */
     for (int y = 0; y < ch; y++) for (int x = 0; x < cw; x++) {

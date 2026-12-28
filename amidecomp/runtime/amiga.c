@@ -286,6 +286,7 @@ static void blit(u16 size) {
     u16 ad = REG(BLTADAT), bd = REG(BLTBDAT), cd = REG(BLTCDAT), aold = 0, bold = 0;
     u16 bhold = desc ? bd << bs : bd >> bs;
     u32 pa = a, pb = b;
+    if (rm_wide && use == 15 && (c0 & 255) == 0xCA) rm_objects_blit(d);
     if (rm_shadow && use & 1) rm_blit_begin(c0, desc, as, bs, w, h, a, desc ? -am : am, b, desc ? -bm : bm);
     for (int y = 0; y < h; y++) {
         int carry = c1 >> 2 & 1;
@@ -452,7 +453,7 @@ static void sprite_draw(int n, int x) {
         int c = (spr[n].a << i >> 15 & 1) | (spr[n].b << i >> 15 & 1) << 1;
         if (!c) continue;
         u16 *q = &sprbuf[x + i];
-        int pair = n / 2 + 1, have = *q >> 4;
+        int pair = n / 2 + 1, have = *q >> 4 & 15;   /* ohne das Bit fuer gekoppelte Sprites */
         if (att) {
             if (have && have < pair) continue;
             *q = (have == pair ? *q : pair << 4) | (n & 1 ? c << 2 : c) | 0x100;

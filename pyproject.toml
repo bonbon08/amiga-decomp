@@ -19,7 +19,7 @@ amidecomp = "amidecomp.cli:main"
 packages = ["amidecomp"]
 
 [tool.setuptools.package-data]
-amidecomp = ["ghidra/*.java"]
+amidecomp = ["lvo.json", "ghidra/*.java"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

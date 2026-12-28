@@ -9,6 +9,48 @@
 #define IOREQ 0x2400u
 /* Freispeicher: oberes Halbmegabyte zuerst, wie bei einem A500 mit Erweiterung */
 static struct { u32 low, high; } heap[2];
+#if AGA
+/* Groessere Programme geben laufend Speicher zurueck: Freiliste, nach Adresse sortiert, Nachbarn verschmolzen */
+static struct { u32 at, size; } gap[4096];
+static int n_gap;
+static void gap_free(u32 a, u32 size) {
+    size = (size + (a & 7) + 7) & ~7u; a &= ~7u;
+    if (!size) return;
+    int i = 0;
+    while (i < n_gap && gap[i].at < a) i++;
+    if (i && gap[i - 1].at + gap[i - 1].size == a) { gap[--i].size += size; }
+    else {
+        if (n_gap == 4096) return;
+        memmove(gap + i + 1, gap + i, (n_gap++ - i) * sizeof *gap);
+        gap[i].at = a; gap[i].size = size;
+    }
+    if (i + 1 < n_gap && gap[i].at + gap[i].size == gap[i + 1].at) {
+        gap[i].size += gap[i + 1].size;
+        memmove(gap + i + 1, gap + i + 2, (--n_gap - i - 1) * sizeof *gap);
+    }
+}
+static u32 gap_alloc(u32 size, u32 type) {           /* 2 Chip, 4 Fast, sonst erst Fast */
+    size = (size + 7) & ~7u;
+    if (!size) return 0;
+    for (int chip = type & 2 ? 1 : 0; chip <= (type & 4 ? 0 : 1); chip++)
+        for (int i = 0; i < n_gap; i++) if ((gap[i].at < CHIP_SIZE) == chip && gap[i].size >= size) {
+            u32 a = gap[i].at;
+            gap[i].at += size; gap[i].size -= size;
+            if (!gap[i].size) memmove(gap + i, gap + i + 1, (--n_gap - i) * sizeof *gap);
+            return a;
+        }
+    return 0;
+}
+static u32 gap_avail(u32 type) {
+    u32 sum = 0, max = 0;
+    for (int i = 0; i < n_gap; i++) {
+        if ((type & 2 && gap[i].at >= CHIP_SIZE) || (type & 4 && gap[i].at < CHIP_SIZE)) continue;
+        sum += gap[i].size;
+        if (gap[i].size > max) max = gap[i].size;
+    }
+    return type & 0x20000 ? max : sum;
+}
+#endif
 static u32 alloc(u32 size) {
     size = (size + 7) & ~7u;
     for (int i = 0; i < 2; i++) if (size && heap[i].low + size <= heap[i].high) { heap[i].low += size; return heap[i].low - size; }
@@ -19,7 +61,12 @@ static void release(u32 a, u32 size) {          /* nur der jeweils letzte Block 
     for (int i = 0; i < 2; i++) if (a && a + size == heap[i].low) heap[i].low = a;
 }
 static u8 warned[1024];
-void hle_state(State *s) { ST(s, heap); }
+void hle_state(State *s) {
+    ST(s, heap);
+#if AGA
+    ST(s, gap); ST(s, n_gap);
+#endif
+}
 int crashed;                      /* Fenster startet die Diskette dann neu */
 
 static void vectors(u32 base, u32 rom) {
@@ -31,6 +78,10 @@ static void vectors(u32 base, u32 rom) {
 void hle_boot(void) {
     heap[0].low = 0x80000; heap[0].high = 0xFF000;
     heap[1].low = 0x3000; heap[1].high = 0x6FF00;
+#if AGA
+    n_gap = 0;
+    gap_free(0x3000, 0x6D000 - 0x100); gap_free(0x80000, CHIP_SIZE - 0x80000 - 0x1000); gap_free(CHIP_SIZE, RAM_SIZE - CHIP_SIZE - 0x1000);
+#endif
     crashed = 0;
     /* Standard-Ausnahmevektoren: sofort zurueckkehren */
     for (int i = 2; i < 64; i++) W32(i * 4, ROM + 0x8000 + i * 8);
@@ -42,6 +93,7 @@ void hle_boot(void) {
     W32(FAKE + 0x26, 0x420); W32(FAKE + 0x32, 0x420);  /* GfxBase: Copperlisten */
     W32(0x420, 0xFFFFFFFE);
     W8(EXEC + 0x212, 50); W8(EXEC + 0x213, 50);
+    if (AGA) { W32(EXEC + 0x3E, CHIP_SIZE); W32(EXEC + 0x4E, RAM_SIZE); W16(EXEC + 0x128, 3); W8(FAKE + 0xEC, 15); W16(EXEC + 0x14, 39); W16(FAKE + 0x14, 39); }
     if (!disk_read(0, 0, ram + 0x70000, 1024)) { fprintf(stderr, "Keine Diskette\n"); return; }
     if (memcmp(ram + 0x70000, "DOS", 3)) fprintf(stderr, "Diskette ist nicht bootfaehig\n");
     recomp_flush();
@@ -101,6 +153,7 @@ int hle_call(Cpu *c) {
         u32 ret = R32(a[7]);
         a[7] += 4;
         set_sr(c, sr | 0x2000);
+        if (AGA) { a[7] -= 2; W16(a[7], 0); }
         a[7] -= 4; W32(a[7], ret);
         a[7] -= 2; W16(a[7], sr);
         c->pc = a[5];
@@ -118,16 +171,26 @@ int hle_call(Cpu *c) {
         case 156: { u32 ret = R32(a[7]); c->ssp = d[0]; c->usp = a[7] + 4; set_sr(c, 0); a[7] = c->usp - 4; W32(a[7], ret); break; }
         case 198: case 204: {                   /* AllocMem, AllocAbs */
             if (off == 204) { r = a[1]; break; }
+#if AGA
+            r = gap_alloc(d[0], d[1]);
+#else
             if (d[1] & 4) break;                /* kein Fast-RAM */
             r = alloc(d[0]);
+#endif
             if (r && d[1] & 0x10000) for (u32 i = 0; i < d[0]; i += 4) W32(r + i, 0);
             if (verbose) fprintf(stderr, "[boot] AllocMem(%x, %x) = %x\n", d[0], d[1], r);
             break; }
+#if AGA
+        case 210: if (a[1]) gap_free(a[1], d[0]); break;
+        case 216: r = gap_avail(d[1]); break;
+        case 534: r = a[1] < CHIP_SIZE ? 3 : a[1] < RAM_SIZE ? 5 : 0; break;     /* TypeOfMem */
+#else
         case 210: release(a[1], d[0]); break;
         case 216: {                             /* AvailMem: Summe oder groesster Block */
             u32 x = heap[0].high - heap[0].low, y = heap[1].high - heap[1].low;
             r = d[1] & 4 ? 0 : d[1] & 0x20000 ? (x > y ? x : y) : x + y;
             break; }
+#endif
         case 294: r = a[1] ? 0 : 0x2600; break; /* FindTask: nur der eigene Task */
         case 288: break;                        /* RemTask */
         case 408: case 552: case 498: r = FAKE; break;

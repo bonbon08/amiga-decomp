@@ -58,7 +58,7 @@ int main(int argc, char **given) {
     for (int i = 0; i < n_args; i++) argv[1 + i] = (char *)embedded_args[i];
     for (int i = 1; i < argc; i++) argv[n_args + i] = given[i];
     argc += n_args;
-    int frames = 0, every = 0, scale = 1;
+    int frames = 0, every = 0, scale = 1, extra = 0;
     const char *disk = 0, *shots = 0, *learn = 0, *wav = 0, *dump = 0, *gfx = 0, *from = 0, *to = 0, *sounds = 0;
     for (int i = 1; i < argc; i++) {
 #define ARG(n) (!strcmp(argv[i], n) && i + 1 < argc)
@@ -87,7 +87,9 @@ int main(int argc, char **given) {
         else if (!strcmp(argv[i], "--interpret")) use_translated = 0;
         else if (!strcmp(argv[i], "--real-disk")) turbo_disk = 0;
         else if (!strcmp(argv[i], "-v")) verbose = 1;
-        else disk = argv[i];
+        else if (!disk) disk = argv[i];
+        else if (extra < 3 && disk_insert(1 + extra, argv[i])) extra++;     /* weitere Disketten in DF1 bis DF3 */
+        else { fprintf(stderr, "Diskette %s nicht lesbar\n", argv[i]); return 1; }
     }
     if (!disk || !disk_insert(0, disk)) { fprintf(stderr, "Aufruf: %s DISK.adf [Optionen]\n", argv[0]); return 1; }
     if (rm_scale < 0 || rm_scale > 6) { fprintf(stderr, "--hd 1 bis 6\n"); return 1; }

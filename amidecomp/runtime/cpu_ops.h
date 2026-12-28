@@ -11,7 +11,19 @@ static inline u16 F16(Cpu *c) { u16 v = R16(c->pc); c->pc += 2; return v; }
 static inline u32 F32(Cpu *c) { u32 v = R32(c->pc); c->pc += 4; return v; }
 static inline u32 IDX(Cpu *c, u32 base, u16 e) {
     u32 r = e & 0x8000 ? c->a[e >> 12 & 7] : c->d[e >> 12 & 7];
-    return base + (e & 0x800 ? r : (u32)(i32)(i16)r) + (i8)e;
+    if (!(e & 0x800)) r = (u32)(i32)(i16)r;
+#if AGA
+    r <<= e >> 9 & 3;
+    if (e & 0x100) {                        /* langes Erweiterungswort */
+        u32 b = e & 0x80 ? 0 : base, bd = (e >> 4 & 3) == 2 ? (u32)(i32)(i16)F16(c) : (e >> 4 & 3) == 3 ? F32(c) : 0;
+        int in = e & 7;
+        if (e & 0x40) r = 0;
+        if (!in) return b + bd + r;
+        u32 od = (in & 3) == 2 ? (u32)(i32)(i16)F16(c) : (in & 3) == 3 ? F32(c) : 0;
+        return in & 4 ? R32(b + bd) + r + od : R32(b + bd + r) + od;
+    }
+#endif
+    return base + r + (i8)e;
 }
 
 #define OPS(B, S, W)                                                                                \
@@ -109,7 +121,7 @@ static inline void movem_store(Cpu *c, u16 m, u32 a, int size, int dir, int r) {
         if (dir < 0) a -= size;
         if (size == 4) W32(a, v); else W16(a, v);
         if (dir >= 0) a += size;
-        c->cyc -= 2 * size;
+        c->cyc -= CYC(2 * size);
     }
     if (dir < 0) c->a[r] = a;
 }
@@ -117,7 +129,7 @@ static inline void movem_load(Cpu *c, u16 m, u32 a, int size, int dir, int r) {
     for (int i = 0; i < 16; i++) if (m >> i & 1) {
         u32 v = size == 4 ? R32(a) : (u32)(i32)(i16)R16(a);
         if (i < 8) c->d[i] = v; else c->a[i - 8] = v;
-        a += size; c->cyc -= 2 * size;
+        a += size; c->cyc -= CYC(2 * size);
     }
     if (dir > 0) c->a[r] = a;
 }

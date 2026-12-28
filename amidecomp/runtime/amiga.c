@@ -112,20 +112,36 @@ static void key_poll(void) {
 #define TRACK_BYTES 12668                /* AmigaDOS-Spur */
 #define TRACK_MAX 16384
 #define DISK_MAX 0x280000
-/* ext: erweitertes ADF ("UAE--ADF") mit 160 Spuren; Marke 0 = Sektoren wie im ADF, sonst rohe MFM-Daten nach der Marke */
+#define DISKS 12
+/* ext 1: "UAE--ADF" mit 160 Spuren; Marke 0 = Sektoren wie im ADF, sonst rohe MFM-Daten nach der Marke
+   ext 2: "UAE-1ADF"; je Spur Sektoren oder bitgenaue MFM-Daten */
+static struct { u8 *data; u32 size; int ext; char name[64]; } disk[DISKS];
 static struct { u8 *data; u32 size; int cyl, motor, change, ext; } drive[4];
-static int dsk_armed, dsk_left, dsk_synced;
+static int n_disks, in_drive[4];         /* welche Diskette wo liegt */
+static int dsk_armed, dsk_synced;
+static int dsk_pos;                      /* Bitstelle unter dem Kopf zur Zeit dsk_pos_time */
 static u64 dsk_done, dsk_pos_time;
 static u8 track[TRACK_MAX];
 static u32 track_len = TRACK_BYTES;
+static u32 raw_bits;                     /* Laenge einer bitgenauen Spur, sonst 0 */
+static u32 raw_seen, raw_shift, raw_count, raw_byte;      /* DSKBYTR: bis hierhin gelesen, Schieberegister */
 static int track_key = -1;
 static u64 disk_id;
 u64 disk_hash(void) { return disk_id; }
 
+static u32 be32(const u8 *p) { return (u32)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 /* Lage einer Spur im Abbild; liefert die vorhandenen Bytes */
 static u32 track_at(int n, int t, u32 *off, u16 *sync, u32 *len) {
     *sync = 0; *len = 5632; *off = (u32)t * 5632;
-    if (drive[n].ext) {
+    if (drive[n].ext == 2) {             /* sync 1: bitgenau */
+        const u8 *h = drive[n].data;
+        int count = h[10] << 8 | h[11];
+        if (t >= count || 12 + count * 12u > drive[n].size) return 0;
+        *off = 12 + count * 12;
+        for (int i = 0; i < t; i++) *off += be32(h + 12 + i * 12 + 4);
+        *sync = h[12 + t * 12 + 3] == 1;
+        *len = be32(h + 12 + t * 12 + 4);
+    } else if (drive[n].ext) {
         if (t >= 160) return 0;
         const u8 *h = drive[n].data + 8;
         *off = 648;
@@ -136,19 +152,40 @@ static u32 track_at(int n, int t, u32 *off, u16 *sync, u32 *len) {
     if (*off >= drive[n].size) return 0;
     return drive[n].size - *off < *len ? drive[n].size - *off : *len;
 }
-int disk_insert(int n, const char *path) {
+static void drive_load(int n, int k) {
+    in_drive[n] = k;
+    drive[n].data = disk[k].data; drive[n].size = disk[k].size; drive[n].ext = disk[k].ext;
+    drive[n].change = 1;
+    track_key = -1;
+}
+/* Diskette laden; die ersten vier liegen in DF0 bis DF3, weitere kommen per disk_swap ins Laufwerk */
+int disk_insert(const char *path) {
+    if (n_disks == DISKS) return 0;
     FILE *f = res_open(path, "rb");
     if (!f) return 0;
-    free(drive[n].data);
-    drive[n].data = calloc(1, DISK_MAX);
-    drive[n].size = fread(drive[n].data, 1, DISK_MAX, f);
-    drive[n].change = 1;
-    drive[n].ext = drive[n].size > 648 && !memcmp(drive[n].data, "UAE--ADF", 8);
-    track_key = -1;
-    if (!n) disk_id = fnv(drive[n].data, drive[n].size, FNV);
+    int k = n_disks;
+    disk[k].data = calloc(1, DISK_MAX);
+    disk[k].size = fread(disk[k].data, 1, DISK_MAX, f);
     fclose(f);
-    return drive[n].ext || drive[n].size >= 901120;
+    disk[k].ext = disk[k].size <= 648 ? 0 : !memcmp(disk[k].data, "UAE--ADF", 8) ? 1 : !memcmp(disk[k].data, "UAE-1ADF", 8) ? 2 : 0;
+    if (!disk[k].ext && disk[k].size < 901120) { free(disk[k].data); return 0; }
+    const char *name = strrchr(path, '/');
+    snprintf(disk[k].name, sizeof disk[k].name, "%s", name ? name + 1 : path);
+    if (!k) disk_id = fnv(disk[k].data, disk[k].size, FNV);
+    n_disks++;
+    if (k < 4) drive_load(k, k);
+    return 1;
 }
+int disk_count(void) { return n_disks; }
+int disk_current(void) { return in_drive[0]; }
+const char *disk_name(int k) { return disk[k].name; }
+void disk_swap(int k) {                  /* Diskette k nach DF0; lag sie in einem anderen Laufwerk, wird getauscht */
+    if (k < 0 || k >= n_disks || k == in_drive[0]) return;
+    int old = in_drive[0];
+    for (int i = 1; i < 4 && i < n_disks; i++) if (in_drive[i] == k) drive_load(i, old);
+    drive_load(0, k);
+}
+static void disks_reset(void) { for (int i = 0; i < 4 && i < n_disks; i++) if (in_drive[i] != i) drive_load(i, i); }
 int disk_read(int n, u32 off, u8 *dst, u32 len) {
     if (!drive[n].data) return 0;
     while (len) {
@@ -168,15 +205,41 @@ static void put_mfm(u8 *out, const u8 *in, int n, u8 *prev) { /* ungerade, dann 
             *prev = *out++ = d | clock;
         }
 }
+#define RAW_BIT 14                       /* CPU-Takte je MFM-Bit (2 Mikrosekunden) */
+/* Stelle unter dem Kopf. Waehrend einer Uebertragung laeuft die Diskette schneller (turbo_disk), dazwischen in echter
+   Geschwindigkeit: viele Lader lesen erst einen Sektorkopf und erwarten danach genau den naechsten Sektor. */
+static u32 disk_pos(void) {
+    u32 bits = raw_bits ? raw_bits : track_len * 8;
+    u64 t = now();
+    return (dsk_pos + (t > dsk_pos_time ? (t - dsk_pos_time) / RAW_BIT : 0)) % bits;
+}
+static u32 dsk_from;                     /* Beginn der laufenden Uebertragung, fuer einen Abbruch */
+static u64 dsk_since;
+static void disk_moved(u32 from, u32 bit) { dsk_from = from; dsk_since = now(); dsk_pos = bit; dsk_pos_time = dsk_done; }
+static void disk_abort(void) {           /* Kopf steht dort, wo die Uebertragung gerade war */
+    u64 t = now();
+    if (!dsk_done || t >= dsk_done) return;
+    dsk_pos = dsk_from + (t - dsk_since) * 2 / (turbo_disk ? raw_bits ? 4 : 3 : 2 * RAW_BIT);
+    dsk_pos_time = t;
+}
+static inline int raw_at(u32 p) { return track[p >> 3] >> (~p & 7) & 1; }
 static void build_track(int n, int t) {
     if (track_key == (n << 8 | t)) return;
     track_key = n << 8 | t;
     memset(track, 0xAA, sizeof track);
     track_len = TRACK_BYTES;
+    raw_bits = 0;
     if (!drive[n].data) return;
     u32 at, size;
     u16 sync;
     u32 have = track_at(n, t, &at, &sync, &size);
+    if (sync && drive[n].ext == 2) {
+        u32 bits = be32(drive[n].data + 12 + t * 12 + 8), got = have < TRACK_MAX ? have : TRACK_MAX;
+        memcpy(track, drive[n].data + at, got);
+        raw_bits = bits < got * 8 ? bits : got * 8;
+        if (raw_bits < 64) { raw_bits = 0; memset(track, 0xAA, sizeof track); }
+        return;
+    }
     if (sync) {
         if (size + 2 > TRACK_MAX) size = TRACK_MAX - 2;
         track[0] = sync >> 8; track[1] = sync;
@@ -236,16 +299,48 @@ static u8 ciaa_pra(void) {
     if (joy[1] & 16) v &= ~128;
     return (v & ~cia[0].ddra) | (cia[0].pra & cia[0].ddra);
 }
+/* Bitgenaue Spur: Paula richtet sich an jeder Marke neu aus */
+static void raw_dma(int words) {
+    int sync = REG(ADKCON) & 0x400, on = !sync, n = 0;
+    u32 p = disk_pos(), from = p, dst = PTR(DSKPTH), wait = 0, sh = 0;
+    u64 used = 0;
+    while (words) {
+        sh = (sh << 1 | raw_at(p)) & 0xFFFF;
+        if (++p == raw_bits) p = 0;
+        used++;
+        if (on && ++n == 16) { W16(dst & (CHIP_SIZE - 2), sh); dst += 2; n = 0; words--; }
+        if (sync && sh == REG(DSKSYNC) && used >= 16) { if (!on) { on = 1; irq_raise(12); } n = 0; }
+        if (!on && ++wait > raw_bits + 16) { dsk_done = 0; return; }       /* Marke fehlt: DMA beginnt nie */
+    }
+    set_ptr(DSKPTH, dst);
+    dsk_done = now() + used * (turbo_disk ? 2 : RAW_BIT) + 200;
+    disk_moved(from, p);
+}
+static u16 raw_dskbytr(void) {
+    u32 to = disk_pos(), n = (to + raw_bits - raw_seen % raw_bits) % raw_bits;
+    u16 s = 0;
+    if (n > 64) { n = 64; raw_seen = (to + raw_bits - 64) % raw_bits; }
+    while (n--) {
+        raw_shift = (raw_shift << 1 | raw_at(raw_seen)) & 0xFFFF;
+        raw_seen = (raw_seen + 1) % raw_bits;
+        if (++raw_count == 8) { raw_count = 0; raw_byte = 0x8000 | (raw_shift & 0xFF); }
+        if (raw_shift == REG(DSKSYNC)) { s = 0x1000; if (REG(ADKCON) & 0x400) raw_count = 0; }
+    }
+    s |= raw_byte;
+    raw_byte &= 0xFF;
+    return s;
+}
 static void disk_start(u16 v) {
-    if (!(v & 0x8000)) { dsk_armed = 0; dsk_done = 0; return; }
+    if (!(v & 0x8000)) { disk_abort(); dsk_armed = 0; dsk_done = 0; return; }
     if (!dsk_armed) { dsk_armed = 1; return; }
     dsk_armed = 0;
     int words = v & 0x3FFF, d = selected();
-    u64 cost = (u64)words * (turbo_disk ? 24 : 227) + 2000;
-    dsk_done = now() + cost;
+    int cost = turbo_disk ? 24 : 16 * RAW_BIT;
+    dsk_done = now() + (u64)words * cost + 200;
     if (v & 0x4000 || d < 0 || !drive[d].data) return;   /* Schreiben wird nur quittiert */
     build_track(d, cur_track(d));
-    u32 p = (u32)(now() / 28) % (track_len / 2) * 2, dst = PTR(DSKPTH);
+    if (raw_bits) { raw_dma(words); return; }
+    u32 p = disk_pos() / 16 * 2 % track_len, from = p * 8, dst = PTR(DSKPTH);
     if (REG(ADKCON) & 0x400) {
         u16 sync = REG(DSKSYNC);
         u32 i;
@@ -255,6 +350,7 @@ static void disk_start(u16 v) {
         }
         if (i == track_len / 2) { dsk_done = 0; return; }   /* Marke fehlt: DMA beginnt nie */
         p = (p + 2) % track_len;
+        dsk_done += (u64)i * cost;
         irq_raise(12);
     }
     for (int i = 0; i < words; i++) {
@@ -263,6 +359,7 @@ static void disk_start(u16 v) {
         p = (p + 2) % track_len;
     }
     set_ptr(DSKPTH, dst);
+    disk_moved(from, p * 8);
 }
 
 /* -- Blitter ---------------------------------------------------------- */
@@ -799,7 +896,8 @@ static u16 reg_read(int r) {
         u16 s = 0;
         if (d >= 0 && drive[d].motor) {
             build_track(d, cur_track(d));
-            u32 p = (u32)(now() / 114) % track_len;
+            if (raw_bits) return raw_dskbytr() | (dsk_done ? 0x4000 : 0);
+            u32 p = disk_pos() / 8;
             s = 0x8000 | track[p];
             if ((track[p & ~1] << 8 | track[p | 1]) == REG(DSKSYNC)) s |= 0x1000;
         }
@@ -927,9 +1025,20 @@ void amiga_state(State *s) {
     ST(s, custom); ST(s, cia); ST(s, keys); ST(s, key_held); ST(s, key_r); ST(s, key_w); ST(s, key_wait);
     ST(s, slice_end); ST(s, line_start); ST(s, clock); ST(s, vpos); ST(s, frame_count); ST(s, blit_done);
     for (int i = 0; i < 4; i++) { ST(s, drive[i].cyl); ST(s, drive[i].motor); ST(s, drive[i].change); }
-    ST(s, dsk_armed); ST(s, dsk_left); ST(s, dsk_synced); ST(s, dsk_done); ST(s, dsk_pos_time);
+    ST(s, dsk_armed); ST(s, dsk_pos); ST(s, dsk_synced); ST(s, dsk_done); ST(s, dsk_pos_time);
     ST(s, aud); ST(s, afrac); ST(s, lp); ST(s, palette); ST(s, spr); ST(s, cop);
     if (AGA) ST(s, diw_high);
+    if (n_disks > 1) {
+        int was[4];
+        memcpy(was, in_drive, sizeof was);
+        ST(s, in_drive);
+        if (s->mode == ST_LOAD) for (int i = 0; i < 4 && i < n_disks; i++) {
+            int k = in_drive[i], change = drive[i].change;
+            if (k < 0 || k >= n_disks) k = was[i];
+            drive_load(i, k);
+            drive[i].change = change;
+        }
+    }
 }
 void amiga_state_loaded(void) {
     track_key = -1; afill = 0;
@@ -953,6 +1062,7 @@ void amiga_frame(void) {
 void amiga_boot(void) {
     memset(&cpu, 0, sizeof cpu);
     memset(ram, 0, RAM_SIZE);
+    disks_reset();
     recomp_flush();
     cpu.s = 1; cpu.imask = 7;
     hw_reset(&cpu);

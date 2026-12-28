@@ -39,7 +39,7 @@ static void load_script(const char *path) {
         int fr, a, b = 0;
         if (sscanf(line, "%d %15s %i %i", &fr, what, &a, &b) < 3) continue;
         script[n_script].frame = fr; script[n_script].a = a; script[n_script].b = b;
-        script[n_script++].kind = !strcmp(what, "poke") ? 3 : !strcmp(what, "key") ? 2 : !strcmp(what, "joy0") ? 0 : 1;
+        script[n_script++].kind = !strcmp(what, "disk") ? 4 : !strcmp(what, "poke") ? 3 : !strcmp(what, "key") ? 2 : !strcmp(what, "joy0") ? 0 : 1;
     }
     fclose(f);
 }
@@ -58,7 +58,7 @@ int main(int argc, char **given) {
     for (int i = 0; i < n_args; i++) argv[1 + i] = (char *)embedded_args[i];
     for (int i = 1; i < argc; i++) argv[n_args + i] = given[i];
     argc += n_args;
-    int frames = 0, every = 0, scale = 1, extra = 0;
+    int frames = 0, every = 0, scale = 1;
     const char *disk = 0, *shots = 0, *learn = 0, *wav = 0, *dump = 0, *gfx = 0, *from = 0, *to = 0, *sounds = 0;
     for (int i = 1; i < argc; i++) {
 #define ARG(n) (!strcmp(argv[i], n) && i + 1 < argc)
@@ -87,11 +87,10 @@ int main(int argc, char **given) {
         else if (!strcmp(argv[i], "--interpret")) use_translated = 0;
         else if (!strcmp(argv[i], "--real-disk")) turbo_disk = 0;
         else if (!strcmp(argv[i], "-v")) verbose = 1;
-        else if (!disk) disk = argv[i];
-        else if (extra < 3 && disk_insert(1 + extra, argv[i])) extra++;     /* weitere Disketten in DF1 bis DF3 */
+        else if (disk_insert(argv[i])) { if (!disk) disk = argv[i]; }       /* bis vier Laufwerke, weitere zum Wechseln */
         else { fprintf(stderr, "Diskette %s nicht lesbar\n", argv[i]); return 1; }
     }
-    if (!disk || !disk_insert(0, disk)) { fprintf(stderr, "Aufruf: %s DISK.adf [Optionen]\n", argv[0]); return 1; }
+    if (!disk) { fprintf(stderr, "Aufruf: %s DISK.adf [DISK2.adf ...] [Optionen]\n", argv[0]); return 1; }
     if (rm_scale < 0 || rm_scale > 6) { fprintf(stderr, "--hd 1 bis 6\n"); return 1; }
     if (rm_smooth & (rm_smooth - 1) || rm_smooth < 0 || rm_smooth > 16 || rm_smooth == 1) { fprintf(stderr, "--aa 0, 2, 4, 8 oder 16\n"); return 1; }
     if (fire_rate < 0 || fire_rate > 25) { fprintf(stderr, "--autofire 0 bis 25 (Schuesse je Sekunde)\n"); return 1; }
@@ -113,7 +112,8 @@ int main(int argc, char **given) {
         for (; s < n_script && script[s].frame < f0; s++) if (script[s].kind < 2) stick[script[s].kind] = script[s].a;
         for (int f = f0; f < f0 + frames; f++) {
             for (; s < n_script && script[s].frame <= f; s++) {
-                if (script[s].kind == 3) W8(script[s].a, script[s].b);
+                if (script[s].kind == 4) disk_swap(script[s].a - 1);
+                else if (script[s].kind == 3) W8(script[s].a, script[s].b);
                 else if (script[s].kind == 2) key_event(script[s].a, script[s].b);
                 else stick[script[s].kind] = script[s].a;
             }

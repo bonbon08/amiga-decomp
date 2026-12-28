@@ -7,6 +7,9 @@
 #define FAKE 0x1C00u              /* gemeinsame Basis aller uebrigen Bibliotheken */
 #define ROM 0xF00000u
 #define IOREQ 0x2400u
+/* Bootblock und Startstapel liegen wie bei Kickstart unten: Lader benutzen das obere Ende des Chip-RAMs sofort selbst */
+#define BOOT 0x2800u
+#define BOOT_STACK 0x4000u
 /* Freispeicher: oberes Halbmegabyte zuerst, wie bei einem A500 mit Erweiterung */
 static struct { u32 low, high; } heap[2];
 #if AGA
@@ -51,9 +54,9 @@ static u32 gap_avail(u32 type) {
     return type & 0x20000 ? max : sum;
 }
 #endif
-static u32 alloc(u32 size) {
+static u32 alloc(u32 size, u32 type) {   /* 4: Fast-RAM, das ist hier die Erweiterung ab $80000 */
     size = (size + 7) & ~7u;
-    for (int i = 0; i < 2; i++) if (size && heap[i].low + size <= heap[i].high) { heap[i].low += size; return heap[i].low - size; }
+    for (int i = 0; i < (type & 4 ? 1 : 2); i++) if (size && heap[i].low + size <= heap[i].high) { heap[i].low += size; return heap[i].low - size; }
     return 0;
 }
 static void release(u32 a, u32 size) {          /* nur der jeweils letzte Block wird wieder frei */
@@ -77,10 +80,10 @@ static void vectors(u32 base, u32 rom) {
 }
 void hle_boot(void) {
     heap[0].low = 0x80000; heap[0].high = 0xFF000;
-    heap[1].low = 0x3000; heap[1].high = 0x6FF00;
+    heap[1].low = BOOT_STACK; heap[1].high = 0x6FF00;
 #if AGA
     n_gap = 0;
-    gap_free(0x3000, 0x6D000 - 0x100); gap_free(0x80000, CHIP_SIZE - 0x80000 - 0x1000); gap_free(CHIP_SIZE, RAM_SIZE - CHIP_SIZE - 0x1000);
+    gap_free(BOOT_STACK, 0x6C000 - 0x100); gap_free(0x80000, CHIP_SIZE - 0x80000 - 0x1000); gap_free(CHIP_SIZE, RAM_SIZE - CHIP_SIZE - 0x1000);
 #endif
     crashed = 0;
     /* Standard-Ausnahmevektoren: sofort zurueckkehren */
@@ -94,21 +97,21 @@ void hle_boot(void) {
     W32(0x420, 0xFFFFFFFE);
     W8(EXEC + 0x212, 50); W8(EXEC + 0x213, 50);
     if (AGA) { W32(EXEC + 0x3E, CHIP_SIZE); W32(EXEC + 0x4E, RAM_SIZE); W16(EXEC + 0x128, 3); W8(FAKE + 0xEC, 15); W16(EXEC + 0x14, 39); W16(FAKE + 0x14, 39); }
-    if (!disk_read(0, 0, ram + 0x70000, 1024)) { fprintf(stderr, "Keine Diskette\n"); return; }
-    if (memcmp(ram + 0x70000, "DOS", 3)) fprintf(stderr, "Diskette ist nicht bootfaehig\n");
+    if (!disk_read(0, 0, ram + BOOT, 1024)) { fprintf(stderr, "Keine Diskette\n"); return; }
+    if (memcmp(ram + BOOT, "DOS", 3)) fprintf(stderr, "Diskette ist nicht bootfaehig\n");
     recomp_flush();
     hw_write(0xBFD100, 0x77, 1); hw_write(0xBFE201, 3, 1); hw_write(0xBFD300, 0xFF, 1); hw_write(0xBFD200, 0xC0, 1);
     hw_write(0xDFF096, 0x83F0, 2);
     hw_write(0xDFF09A, 0xC000, 2);
-    cpu.a[7] = 0x7FFF0; cpu.usp = 0x7E000;
+    cpu.a[7] = 0x7FFF0; cpu.usp = BOOT_STACK;
     cpu.a[6] = EXEC; cpu.a[1] = IOREQ;
     W32(IOREQ + 0x14, FAKE); W32(IOREQ + 0x18, FAKE);
     /* So hinterlaesst Kickstart den Block nach dem Lesen des Bootblocks; manche Lader bauen darauf */
-    W16(IOREQ + 0x1C, 2); W32(IOREQ + 0x24, 1024); W32(IOREQ + 0x28, 0x70000);
+    W16(IOREQ + 0x1C, 2); W32(IOREQ + 0x24, 1024); W32(IOREQ + 0x28, BOOT);
     /* Bootcode laeuft im Benutzermodus mit freigegebenen Interrupts */
     cpu.usp -= 4; W32(cpu.usp, ROM + 0x9000);
     set_sr(&cpu, 0);
-    cpu.pc = 0x7000C;
+    cpu.pc = BOOT + 12;
 }
 static u32 do_io(u32 io) {
     int cmd = R16(io + 0x1C) & 0xFF;
@@ -174,8 +177,7 @@ int hle_call(Cpu *c) {
 #if AGA
             r = gap_alloc(d[0], d[1]);
 #else
-            if (d[1] & 4) break;                /* kein Fast-RAM */
-            r = alloc(d[0]);
+            r = alloc(d[0], d[1]);
 #endif
             if (r && d[1] & 0x10000) for (u32 i = 0; i < d[0]; i += 4) W32(r + i, 0);
             if (verbose) fprintf(stderr, "[boot] AllocMem(%x, %x) = %x\n", d[0], d[1], r);
@@ -188,7 +190,7 @@ int hle_call(Cpu *c) {
         case 210: release(a[1], d[0]); break;
         case 216: {                             /* AvailMem: Summe oder groesster Block */
             u32 x = heap[0].high - heap[0].low, y = heap[1].high - heap[1].low;
-            r = d[1] & 4 ? 0 : d[1] & 0x20000 ? (x > y ? x : y) : x + y;
+            r = d[1] & 4 ? x : d[1] & 0x20000 ? (x > y ? x : y) : x + y;
             break; }
 #endif
         case 294: r = a[1] ? 0 : 0x2600; break; /* FindTask: nur der eigene Task */

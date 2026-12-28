@@ -110,13 +110,22 @@ def static_sdl(log=print) -> Path:
     return config
 
 
-def bundle(disk: Path, learned: Path, exe: Path, profile: Path | None, pack: Path | None, args: list[str], log=print) -> Path:
+def _embedded_disks(disks: list[Path]) -> dict[str, Path]:
+    if not 1 <= len(disks) <= 12:
+        raise PortError("eine bis zwoelf Disketten angeben")
+    for p in disks:
+        if not p.is_file():
+            raise PortError(f"{p} fehlt")
+    return {f"@/{p.name}": p for p in disks} if len({p.name for p in disks}) == len(disks) else {f"@/{i}_{p.name}": p for i, p in enumerate(disks, 1)}
+
+
+def bundle(disks: list[Path], learned: Path, exe: Path, profile: Path | None, pack: Path | None, args: list[str], log=print) -> Path:
     """Eine einzige Programmdatei mit Diskette, Profil, Grafikpaket, Startoptionen und SDL."""
     learn = sorted((learned / "learn").glob("*.txt"))
     if not learn:
         raise PortError(f"{learned}/learn enthaelt keine Messlaeufe; zuerst 'amidecomp port' ausfuehren")
-    files = {f"@/{disk.name}": disk}
-    opts = [f"@/{disk.name}"]
+    files = _embedded_disks(disks)
+    opts = list(files)
     for flag, path in (("--profile", profile), ("--pack", pack)):
         if path:
             files[f"@/{flag[2:]}/{path.name}"] = path
@@ -131,12 +140,7 @@ def bundle(disk: Path, learned: Path, exe: Path, profile: Path | None, pack: Pat
 
 def aga(disks: list[Path], exe: Path, log=print) -> Path:
     """Programm fuer AGA-Spiele (68020) mit eingebauten Disketten; laeuft vollstaendig im Interpreter."""
-    if not 1 <= len(disks) <= 4:
-        raise PortError("eine bis vier Disketten angeben")
-    files = {f"@/{i}_{p.name}": p for i, p in enumerate(disks, 1)}
-    for p in disks:
-        if not p.is_file():
-            raise PortError(f"{p} fehlt")
+    files = _embedded_disks(disks)
     build(exe, [], _embed_source(files, list(files)), static_sdl(log), aga=True)
     return exe
 
@@ -165,12 +169,12 @@ def build(exe: Path, layers: list[recomp.Layer], embed: str | None = None, sdl_c
     return tr
 
 
-def port(disk: Path, out: Path, inputs: list[Path], frames: int, play: bool, log=print) -> Path:
+def port(disks: list[Path], out: Path, inputs: list[Path], frames: int, play: bool, log=print) -> Path:
     """Messlaeufe mit dem Interpreter, danach Uebersetzung. Weitere Aufrufe ergaenzen das Gelernte."""
     out.mkdir(parents=True, exist_ok=True)
     learn = out / "learn"
     learn.mkdir(exist_ok=True)
-    exe = out / disk.stem.replace(" ", "_")
+    exe = out / disks[0].stem.replace(" ", "_")
 
     def layers() -> list[recomp.Layer]:
         return recomp.load_trace("".join(p.read_text() for p in sorted(learn.glob("*.txt"))))
@@ -185,7 +189,7 @@ def port(disk: Path, out: Path, inputs: list[Path], frames: int, play: bool, log
 
     def one(item: tuple[int, list[str]]) -> tuple[int, str]:
         i, args = item
-        r = subprocess.run([str(exe.resolve()), str(disk.resolve()), "--learn", str((learn / f"{i:03}.txt").resolve()), *args],
+        r = subprocess.run([str(exe.resolve()), *(str(d.resolve()) for d in disks), "--learn", str((learn / f"{i:03}.txt").resolve()), *args],
                            capture_output=True, text=True)
         return r.returncode, r.stdout + r.stderr
 

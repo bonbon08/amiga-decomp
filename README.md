@@ -80,6 +80,31 @@ nicht direkt kompilieren, und Namen und Typen sind nur teilweise bekannt.
 BCPL-Programme (viele Befehle aus AmigaDOS 1.x) und handgeschriebener Assembler
 ergeben schwer lesbares C.
 
+### Spiele nach C übersetzen
+
+```sh
+amidecomp port spiel.adf -o out/port --play        # selbst spielen, dabei lernen, dann übersetzen
+amidecomp port spiel.adf --input lauf.txt --frames 5000   # ohne Fenster mit Eingabeskript
+```
+
+Das Ergebnis ist ein Linux-Programm (SDL2) samt lesbarem `code.c`. Kickstart wird nicht gebraucht.
+
+- **Übersetzer** (`m68k2c.py`, `recomp.py`): Jeder 68000-Befehl ist einmal beschrieben. Daraus entstehen
+  sowohl der übersetzte Code als auch ein Interpreter.
+- **Allgemeine Laufzeit** (`runtime/`): Copper, Bitplanes, Sprites, Blitter, Paula, CIA, Laufwerk (MFM) und ein
+  Mini-Ersatz für die exec-Aufrufe von Bootblöcken. Kein Code für einzelne Spiele.
+- **Kein Sonderfall für nachgeladenen oder selbstverändernden Code:** Übersetzte Stücke gelten nur, solange
+  der Speicher genau die Bytes enthält, aus denen sie entstanden sind. Sonst springt der Interpreter ein.
+- **Lernen:** Ein Messlauf schreibt mit, welche Befehle ausgeführt wurden. Weitere Läufe mit demselben
+  Ausgabeordner ergänzen das Gelernte.
+
+Optionen des fertigen Programms: `--frames N` (ohne Fenster), `--shots DIR --every N`, `--wav DATEI`,
+`--input DATEI`, `--interpret`, `--verify N` (jeden N-ten Block gegen den Interpreter rechnen), `--real-disk`.
+Tasten: Pfeile, Strg = Feuer, F11 = Vollbild; Gamepads werden erkannt.
+
+Grenzen: OCS/PAL, 1 MB Chip-RAM, CPU-Zeit auf Rasterzeilen genau, keine Kollisionsregister, Schreiben auf
+Diskette wird nur quittiert.
+
 ## Stand
 
 - [x] 1. ADF lesen (OFS/FFS, Links, Prüfsummen, Bootblock, `.adz`)
@@ -87,6 +112,7 @@ ergeben schwer lesbares C.
 - [x] 3. Hunk-Loader und Disassembler
 - [x] 4. Pseudo-C über Ghidra
 - [x] 5. Entpacker: PowerPacker, Imploder, Turrican II
+- [x] 6. Übersetzer 68000 → C mit allgemeiner Amiga-Laufzeit
 
 Nicht unterstützt: Long-Filename-Disketten (DOS\6, DOS\7) und Extended ADF.
 

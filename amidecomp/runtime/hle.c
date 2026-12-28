@@ -1,0 +1,121 @@
+/* Ersatz fuer den kleinen Teil von Kickstart, den Bootbloecke und Lader brauchen. Kein ROM noetig. */
+#include <stdio.h>
+#include "amiga.h"
+
+#define EXEC 0x0C00u
+#define FAKE 0x1C00u              /* gemeinsame Basis aller uebrigen Bibliotheken */
+#define ROM 0xF00000u
+#define IOREQ 0x2400u
+static u32 heap_low = 0x3000, heap_high = 0x7C000;
+static u8 warned[1024];
+int crashed;                      /* Fenster startet die Diskette dann neu */
+
+static void vectors(u32 base, u32 rom) {
+    for (int i = 1; i <= 170; i++) {
+        u32 a = base - i * 6;
+        W16(a, 0x4EF9); W32(a + 2, rom + i * 8);
+    }
+}
+void hle_boot(void) {
+    heap_low = 0x3000; crashed = 0;
+    /* Standard-Ausnahmevektoren: sofort zurueckkehren */
+    for (int i = 2; i < 64; i++) W32(i * 4, ROM + 0x8000 + i * 8);
+    vectors(EXEC, ROM); vectors(FAKE, ROM + 0x1000);
+    W32(4, EXEC);
+    W32(EXEC + 0x26, ~EXEC);                    /* ChkBase */
+    W32(EXEC + 0x3E, 0x80000); W32(EXEC + 0x4E, 0);
+    W16(EXEC + 0x14, 34); W16(FAKE + 0x14, 34);
+    W32(FAKE + 0x26, 0x420); W32(FAKE + 0x32, 0x420);  /* GfxBase: Copperlisten */
+    W32(0x420, 0xFFFFFFFE);
+    W8(EXEC + 0x212, 50); W8(EXEC + 0x213, 50);
+    if (!disk_read(0, 0, ram + 0x70000, 1024)) { fprintf(stderr, "Keine Diskette\n"); return; }
+    if (memcmp(ram + 0x70000, "DOS", 3)) fprintf(stderr, "Diskette ist nicht bootfaehig\n");
+    recomp_flush();
+    hw_write(0xBFD100, 0x77, 1); hw_write(0xBFE201, 3, 1); hw_write(0xBFD300, 0xFF, 1); hw_write(0xBFD200, 0xC0, 1);
+    hw_write(0xDFF096, 0x83F0, 2);
+    hw_write(0xDFF09A, 0xC000, 2);
+    cpu.a[7] = 0x7FFF0; cpu.usp = 0x7E000;
+    cpu.a[6] = EXEC; cpu.a[1] = IOREQ;
+    W32(IOREQ + 0x14, FAKE); W32(IOREQ + 0x18, FAKE);
+    /* Bootcode laeuft im Benutzermodus mit freigegebenen Interrupts */
+    cpu.usp -= 4; W32(cpu.usp, ROM + 0x9000);
+    set_sr(&cpu, 0);
+    cpu.pc = 0x7000C;
+}
+static u32 do_io(u32 io) {
+    int cmd = R16(io + 0x1C) & 0xFF;
+    u32 len = R32(io + 0x24), dst = R32(io + 0x28), off = R32(io + 0x2C);
+    W8(io + 0x1F, 0); W32(io + 0x20, len);
+    if (cmd == 2) {
+        if (verbose) fprintf(stderr, "[boot] lese %x Bytes ab %x nach %x\n", len, off, dst);
+        if ((dst & 0xFFFFFF) + len > RAM_SIZE || !disk_read(0, off, ram + (dst & 0xFFFFFF), len)) { W8(io + 0x1F, 20); return 20; }
+        recomp_flush();
+    } else if (cmd == 9) hw_write(0xBFD100, R32(io + 0x24) ? 0x77 : 0xF7, 1);
+    return 0;
+}
+int hle_call(Cpu *c) {
+    u32 id = c->pc - ROM, *d = c->d, *a = c->a;
+    if (id >= 0x8000 && id < 0x9000) {          /* unbehandelter Vektor */
+        int v = (id - 0x8000) / 8;
+        if (v >= 25 && v <= 31) {
+            static const u16 m[8] = {0, 7, 8, 0x70, 0x780, 0x1800, 0x2000, 0};
+            hw_write(0xDFF09C, m[v - 24], 2);
+            if (v == 26) hw_read(0xBFED01, 1);
+            if (v == 30) hw_read(0xBFDD00, 1);
+        } else {
+            fprintf(stderr, "Ausnahme %d bei %x, Bild %d\n", v, R32(a[7] + 2), frame_count);
+            c->cyc = c->debt = 0; c->stopped = 1; c->imask = 7;
+            crashed = 1;
+            return 1;
+        }
+        do_rte(c);
+        c->cyc -= 60;
+        return 1;
+    }
+    if (id >= 0x9000) { fprintf(stderr, "Bootcode ist zurueckgekehrt (d0=%x a0=%x)\n", d[0], a[0]); c->stopped = 1; c->cyc = 0; return 1; }
+    int lib = id >> 12, n = (id & 0xFFF) / 8, off = n * 6;
+    c->cyc -= 200;
+    if (!lib && off == 30) {                    /* Supervisor(a5) */
+        u16 sr = c->s << 13 | c->imask << 8;
+        u32 ret = R32(a[7]);
+        a[7] += 4;
+        set_sr(c, sr | 0x2000);
+        a[7] -= 4; W32(a[7], ret);
+        a[7] -= 2; W16(a[7], sr);
+        c->pc = a[5];
+        return 1;
+    }
+    u32 r = 0;
+    if (!lib) switch (off) {
+        case 120: hw_write(0xDFF09A, 0x4000, 2); r = d[0]; break;
+        case 126: hw_write(0xDFF09A, 0xC000, 2); r = d[0]; break;
+        case 132: case 138: r = d[0]; break;
+        case 150: {                             /* SuperState */
+            u32 ret = R32(a[7]), usp = a[7] + 4;
+            if (!c->s) { set_sr(c, 0x2000 | c->imask << 8); a[7] = usp; a[7] -= 4; W32(a[7], ret); r = c->ssp; }
+            break; }
+        case 156: { u32 ret = R32(a[7]); c->ssp = d[0]; c->usp = a[7] + 4; set_sr(c, 0); a[7] = c->usp - 4; W32(a[7], ret); break; }
+        case 198: case 204: {                   /* AllocMem, AllocAbs */
+            u32 size = (d[0] + 7) & ~7u;
+            if (off == 204) { r = a[1]; break; }
+            if (d[1] & 4) break;                /* kein Fast-RAM */
+            if (heap_low + size < heap_high) { r = heap_low; heap_low += size; if (d[1] & 0x10000) for (u32 i = 0; i < size; i += 4) W32(r + i, 0); }
+            break; }
+        case 210: break;
+        case 216: r = d[1] & 4 ? 0 : heap_high - heap_low; break;
+        case 294: r = 0x2600; break;            /* FindTask */
+        case 408: case 552: case 498: r = FAKE; break;
+        case 444: W32(a[1] + 0x14, FAKE); break;
+        case 456: case 462: case 474: r = do_io(a[1]); break;
+        case 468: r = a[1]; break;
+        case 624: case 630: for (u32 i = 0; i < d[0]; i++) W8(a[1] + i, R8(a[0] + i)); break;
+        case 636: case 642: break;
+        default: goto unknown;
+    } else {
+unknown:
+        if (n < 512 && !warned[lib * 512 + n]) { warned[lib * 512 + n] = 1; fprintf(stderr, "%s -%d nicht nachgebildet, liefert 0\n", lib ? "Bibliothek" : "exec", off); }
+    }
+    d[0] = r;
+    c->pc = R32(a[7]); a[7] += 4;
+    return 1;
+}

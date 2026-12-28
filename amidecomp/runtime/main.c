@@ -1,0 +1,91 @@
+/* Startprogramm: Fenster und Ton ueber SDL2 oder ohne Fenster zum Messen und Pruefen */
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include "amiga.h"
+int window_main(const char *title, int scale);
+
+static void shot(const char *dir, int n) {
+    char name[512];
+    snprintf(name, sizeof name, "%s/%06d.ppm", dir, n);
+    FILE *f = fopen(name, "wb");
+    if (!f) return;
+    fprintf(f, "P6\n%d %d\n255\n", FB_W, FB_H * 2);
+    static u8 row[FB_W * 3];
+    for (int y = 0; y < FB_H * 2; y++) {
+        for (int x = 0; x < FB_W; x++) { u32 v = framebuffer[y / 2][x]; row[x * 3] = v >> 16; row[x * 3 + 1] = v >> 8; row[x * 3 + 2] = v; }
+        fwrite(row, 1, sizeof row, f);
+    }
+    fclose(f);
+}
+/* Eingabedatei: "bild befehl": joy1 <bits>, joy0 <bits>, key <hex> <0|1>, poke <adresse> <byte> */
+static struct { int frame, kind, a, b; } script[4096];
+static int n_script;
+static void load_script(const char *path) {
+    FILE *f = fopen(path, "r");
+    char line[128], what[16];
+    if (!f) { perror(path); exit(1); }
+    while (n_script < 4096 && fgets(line, sizeof line, f)) {
+        int fr, a, b = 0;
+        if (sscanf(line, "%d %15s %i %i", &fr, what, &a, &b) < 3) continue;
+        script[n_script].frame = fr; script[n_script].a = a; script[n_script].b = b;
+        script[n_script++].kind = !strcmp(what, "poke") ? 3 : !strcmp(what, "key") ? 2 : !strcmp(what, "joy0") ? 0 : 1;
+    }
+    fclose(f);
+}
+int main(int argc, char **argv) {
+    int frames = 0, every = 0, scale = 1;
+    const char *disk = 0, *shots = 0, *learn = 0, *wav = 0, *dump = 0;
+    for (int i = 1; i < argc; i++) {
+#define ARG(n) (!strcmp(argv[i], n) && i + 1 < argc)
+        if (ARG("--frames")) frames = atoi(argv[++i]);
+        else if (ARG("--shots")) shots = argv[++i];
+        else if (ARG("--every")) every = atoi(argv[++i]);
+        else if (ARG("--input")) load_script(argv[++i]);
+        else if (ARG("--learn")) learn = argv[++i];
+        else if (ARG("--wav")) wav = argv[++i];
+        else if (ARG("--dump")) dump = argv[++i];
+        else if (ARG("--verify")) verify_every = atoi(argv[++i]);
+        else if (ARG("--scale")) scale = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--interpret")) use_translated = 0;
+        else if (!strcmp(argv[i], "--real-disk")) turbo_disk = 0;
+        else if (!strcmp(argv[i], "-v")) verbose = 1;
+        else disk = argv[i];
+    }
+    if (!disk || !disk_insert(0, disk)) { fprintf(stderr, "Aufruf: %s DISK.adf [Optionen]\n", argv[0]); return 1; }
+    recomp_init();
+    if (learn) trace_start();
+    amiga_boot();
+    int rc = 0;
+    if (!frames) rc = window_main(disk, scale);
+    else {
+        FILE *w = wav ? fopen(wav, "wb") : 0;
+        u64 hash = 1469598103934665603ull;
+        u32 total = 0;
+        if (w) fseek(w, 44, SEEK_SET);
+        for (int f = 0, s = 0; f < frames; f++) {
+            for (; s < n_script && script[s].frame <= f; s++) {
+                if (script[s].kind == 3) W8(script[s].a, script[s].b);
+                else if (script[s].kind == 2) key_event(script[s].a, script[s].b);
+                else joy[script[s].kind] = script[s].a;
+            }
+            amiga_frame();
+            static i16 buf[8192][2];
+            int n = audio_take(buf[0], 8192);
+            total += n;
+            if (w) fwrite(buf, 4, n, w);
+            for (int i = 0; i < FB_H * FB_W; i += 1) hash = (hash ^ framebuffer[0][i]) * 1099511628211ull;
+            if (shots && every && f % every == 0) shot(shots, f);
+        }
+        if (w) {
+            u32 h[11] = {0x46464952, 36 + total * 4, 0x45564157, 0x20746D66, 16, 0x00020001, AUDIO_RATE, AUDIO_RATE * 4, 0x00100004, 0x61746164, total * 4};
+            fseek(w, 0, SEEK_SET); fwrite(h, 4, 11, w); fclose(w);
+        }
+        printf("Bilder %d, Pruefsumme %016llx, pc %x, Interpreterschritte %llu, uebersetzte Aufrufe %llu\n", frames,
+               (unsigned long long)hash, cpu.pc, (unsigned long long)n_interp, (unsigned long long)n_native);
+    }
+    if (verify_every) printf("Geprueft %llu Bloecke, %llu Abweichungen\n", (unsigned long long)n_verified, (unsigned long long)n_verify_bad);
+    if (learn) trace_save(learn);
+    if (dump) { FILE *f = fopen(dump, "wb"); if (f) { fwrite(ram, 1, RAM_SIZE, f); fclose(f); } }
+    return rc;
+}

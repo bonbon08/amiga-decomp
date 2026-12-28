@@ -143,12 +143,26 @@ gleicht das aus:
 
 | Zeile | Bedeutung |
 |---|---|
-| `objects`, `shots`, `fine`, `buffers` | Objektliste, Schüsse, Feinverschiebung, Bildpuffer: Gegner und Schüsse werden in den Randstreifen nachgezeichnet |
+| `objects`, `shots`, `fine`, `frame` | Objektliste, Schüsse, Feinverschiebung, Bildwechsel: Gegner und Schüsse werden in den Randstreifen nachgezeichnet |
+| `drawn ADRESSE LINKS` | Merker, ob das Spiel gerade Figuren zeichnet (bei Tod und Überblendung nicht), und kleinstes x, das seine Zeichenroutine verträgt; weiter links zeichnet die Laufzeit |
 | `patch ADRESSE ALT NEU`, `code ADRESSE NEU` | Eingriff an fester Adresse, nur wenn alle alten Bytes stimmen |
 | `level VON BIS`, `find ALT NEU` | Befehlsfolge im nachgeladenen Levelcode suchen und ersetzen, sobald ein Level läuft |
 
 In Turrican II werden Gegner dadurch im Breitbild etwas früher aktiv als im Original. Wird das Breitbild abgeschaltet,
 stellt die Laufzeit den Originalcode wieder her. Das Grafikformat der nachgezeichneten Figuren ist das von Turrican II.
+
+### Alles in einer Datei
+
+```sh
+amidecomp bundle spiel.adf --learned out/port -o spiel \
+    --profile amidecomp/profiles/turrican2.txt --options='--wide --smooth-sky --hd 4 --smooth'
+./spiel                    # braucht weder Diskette noch Profil noch installiertes SDL
+```
+
+`--learned` ist der Ausgabeordner von `amidecomp port`. Mit `--pack pack.bin` kommt ein Grafikpaket dazu. SDL wird beim
+ersten Mal geladen (feste Prüfsumme) und statisch gebaut, dafür ist `cmake` nötig. Eigene Optionen beim Start ergänzen
+oder überstimmen die eingebauten. Die Datei läuft auf Linux-Systemen, deren glibc mindestens so neu ist wie die des
+Baurechners. Sie enthält das Spiel selbst und darf deshalb nicht weitergegeben werden.
 
 Pakete enthalten Originalgrafik und gehören nicht ins Repo.
 

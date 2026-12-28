@@ -1,6 +1,8 @@
+#define _GNU_SOURCE
 /* Startprogramm: Fenster und Ton ueber SDL2 oder ohne Fenster zum Messen und Pruefen */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include "amiga.h"
 #include "remaster.h"
@@ -40,7 +42,21 @@ static void load_script(const char *path) {
     }
     fclose(f);
 }
-int main(int argc, char **argv) {
+FILE *res_open(const char *path, const char *mode) {
+    if (strncmp(path, "@/", 2)) return fopen(path, mode);
+    for (const Embedded *e = embedded; e->name; e++)
+        if (!strcmp(e->name, path)) return fmemopen((void *)e->data, e->end - e->data, "rb");
+    return 0;
+}
+int main(int argc, char **given) {
+    /* eingebaute Optionen zuerst, damit die eigenen sie ueberstimmen */
+    int n_args = 0;
+    while (embedded_args[n_args]) n_args++;
+    char **argv = calloc(argc + n_args + 1, sizeof *argv);
+    argv[0] = given[0];
+    for (int i = 0; i < n_args; i++) argv[1 + i] = (char *)embedded_args[i];
+    for (int i = 1; i < argc; i++) argv[n_args + i] = given[i];
+    argc += n_args;
     int frames = 0, every = 0, scale = 1;
     const char *disk = 0, *shots = 0, *learn = 0, *wav = 0, *dump = 0, *gfx = 0;
     for (int i = 1; i < argc; i++) {

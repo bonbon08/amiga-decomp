@@ -27,8 +27,11 @@ void rm_frame(void);
 void rm_camera(int *x, int *y);              /* Kachelkamera des Spiels in Pixeln */
 /* objects.c */
 int rm_objects_profile(const char *line);
-void rm_objects_blit(u32 dst);
-void rm_objects_show(u32 plane0);
-void rm_objects_draw(int x0, int x1, void (*plot)(int x, int y, int v));
+void rm_objects_poll(void);
+void rm_objects_frame(void);
+void rm_objects_forget(void);
+int rm_objects_camera(int *x, int *y);
+void rm_objects_draw(int x0, int x1, void (*plot)(int x, int y, int v, int full));
+int rm_objects_drawn(void);
 void rm_patches(int on, int level);
 #endif

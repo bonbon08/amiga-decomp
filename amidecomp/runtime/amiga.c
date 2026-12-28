@@ -113,7 +113,7 @@ static u8 track[TRACK_BYTES];
 static int track_key = -1;
 
 int disk_insert(int n, const char *path) {
-    FILE *f = fopen(path, "rb");
+    FILE *f = res_open(path, "rb");
     if (!f) return 0;
     free(drive[n].data);
     drive[n].data = calloc(1, 0x200000);
@@ -286,7 +286,6 @@ static void blit(u16 size) {
     u16 ad = REG(BLTADAT), bd = REG(BLTBDAT), cd = REG(BLTCDAT), aold = 0, bold = 0;
     u16 bhold = desc ? bd << bs : bd >> bs;
     u32 pa = a, pb = b;
-    if (rm_wide && use == 15 && (c0 & 255) == 0xCA) rm_objects_blit(d);
     if (rm_shadow && use & 1) rm_blit_begin(c0, desc, as, bs, w, h, a, desc ? -am : am, b, desc ? -bm : bm);
     for (int y = 0; y < h; y++) {
         int carry = c1 >> 2 & 1;
@@ -783,12 +782,14 @@ static void run_until(u64 end) {
 }
 void amiga_frame(void) {
     static u64 clock;
+    if (rm_wide) rm_objects_frame();
     for (vpos = 0; vpos < LINES; vpos++) {
         line_start = clock;
         begin_line();
         cpu.cyc = cpu.debt = 0;
         clock += LINE_CYC;
         run_until(clock);
+        if (rm_wide) rm_objects_poll();
     }
     vpos = 0;
     if (frame_count % 10 == 0) for (int i = 0; i < 4; i++) if (drive[i].motor) cia_irq(1, 4);

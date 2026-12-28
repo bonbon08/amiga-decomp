@@ -129,6 +129,18 @@ def bundle(disk: Path, learned: Path, exe: Path, profile: Path | None, pack: Pat
     return exe
 
 
+def aga(disks: list[Path], exe: Path, log=print) -> Path:
+    """Programm fuer AGA-Spiele (68020) mit eingebauten Disketten; laeuft vollstaendig im Interpreter."""
+    if not 1 <= len(disks) <= 4:
+        raise PortError("eine bis vier Disketten angeben")
+    files = {f"@/{i}_{p.name}": p for i, p in enumerate(disks, 1)}
+    for p in disks:
+        if not p.is_file():
+            raise PortError(f"{p} fehlt")
+    build(exe, [], _embed_source(files, list(files)), static_sdl(log), aga=True)
+    return exe
+
+
 def build(exe: Path, layers: list[recomp.Layer], embed: str | None = None, sdl_config: Path | None = None, aga: bool = False) -> recomp.Translator:
     tr = recomp.Translator()
     for lay in layers:

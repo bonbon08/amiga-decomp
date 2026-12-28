@@ -255,6 +255,12 @@ def cmd_port(a) -> int:
     return 0
 
 
+def cmd_aga(a) -> int:
+    exe = port.aga([Path(d) for d in a.adf], Path(a.out))
+    print(f"Fertig: {exe} ({exe.stat().st_size / 1e6:.1f} MB)")
+    return 0
+
+
 def cmd_bundle(a) -> int:
     path = lambda p: Path(p) if p else None
     exe = port.bundle(Path(a.adf), Path(a.learned), Path(a.out), path(a.profile), path(a.pack), shlex.split(a.options))
@@ -353,6 +359,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--frames", type=int, default=3000, help="Laenge der Messlaeufe in Bildern (50 je Sekunde)")
     s.add_argument("--play", action="store_true", help="Messlauf im Fenster selbst spielen")
     s.set_defaults(func=cmd_port)
+
+    s = sub.add_parser("aga", help="Spiel fuer AGA-Amigas (68020, bis vier Disketten) als eine Programmdatei bauen")
+    s.add_argument("adf", nargs="+", help="Disketten in der Reihenfolge DF0 bis DF3")
+    s.add_argument("-o", "--out", required=True, help="Name der fertigen Programmdatei")
+    s.set_defaults(func=cmd_aga)
 
     s = sub.add_parser("bundle", help="Uebersetztes Spiel als eine einzige Programmdatei bauen (Diskette, Profil, SDL inklusive)")
     s.add_argument("adf")

@@ -193,6 +193,15 @@ Pakete enthalten Originalgrafik und gehören nicht ins Repo.
 - [x] 6. Übersetzer 68000 → C mit allgemeiner Amiga-Laufzeit
 - [x] 7. Remaster-Optionen: Breitbild, HD, Verläufe, Grafikpakete
 
+### AGA-Spiele
+
+```sh
+amidecomp aga disk1.adf disk2.adf disk3.adf -o spiel     # eine Programmdatei, Disketten in DF0 bis DF3
+```
+
+Nachgebildet wird ein Amiga 1200 mit 68020, 2 MB Chip- und 8 MB Fast-RAM, 8 Bitebenen und 24-Bit-Farben. Diese Variante
+läuft im Interpreter, ohne Übersetzung nach C und ohne Remaster-Optionen. Getestet mit Turrican 2 AGA 1.20 (alle fünf Welten).
+
 Extended ADF (`UAE--ADF`) versteht die Laufzeit samt roher Spuren; Dateien holt das Werkzeug daraus nur bei Turrican II.
 Nicht unterstützt: Long-Filename-Disketten (DOS\6, DOS\7) und die neuere Form `UAE-1ADF`.
 

@@ -129,3 +129,21 @@ def test_divide_by_minus_one(lib):
         c.d[0], c.d[1] = a, 0xFFFFFFFF
         lib.interp_step(C.byref(c))
         assert (c.d[0], c.v, c.pc) == (q & 0xFFFFFFFF, v, 0x1004)
+
+
+@pytest.mark.skipif(not shutil.which("sdl2-config"), reason="SDL2 fehlt")
+def test_palette_and_extra_drive(tmp_path):
+    """24-Bit-Farbe ueber BPLCON3.LOCT; DF1 meldet sich bei stehendem Motor, DF2 ohne Diskette nicht."""
+    code = bytes.fromhex(
+        "33fc000000dff106 33fc0a5000dff180 33fc020000dff106 33fc030700dff180"      # Farbe 0 = $a35007
+        "13fc00ff00bfd100 13fc00ef00bfd100 13f900bfe00100006100"                    # DF1 waehlen, CIA-A lesen
+        "13fc00ff00bfd100 13fc00df00bfd100 13f900bfe00100006101 60fe".replace(" ", ""))
+    disk = tmp_path / "a.adf"
+    disk.write_bytes((b"DOS\0" + bytes(8) + code).ljust(901120, b"\0"))
+    exe = tmp_path / "spiel"
+    port.build(exe, [], aga=True)
+    subprocess.run([str(exe), str(disk), str(disk), "--frames", "4", "--every", "3", "--shots", str(tmp_path), "--dump", str(tmp_path / "ram")],
+                   check=True, capture_output=True)
+    ram = (tmp_path / "ram").read_bytes()
+    assert not ram[0x6100] & 32 and ram[0x6101] & 32
+    assert (tmp_path / "000003.ppm").read_bytes()[-3:] == bytes.fromhex("a35007")

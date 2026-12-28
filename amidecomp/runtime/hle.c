@@ -6,7 +6,17 @@
 #define FAKE 0x1C00u              /* gemeinsame Basis aller uebrigen Bibliotheken */
 #define ROM 0xF00000u
 #define IOREQ 0x2400u
-static u32 heap_low = 0x3000, heap_high = 0x7C000;
+/* Freispeicher: oberes Halbmegabyte zuerst, wie bei einem A500 mit Erweiterung */
+static struct { u32 low, high; } heap[2];
+static u32 alloc(u32 size) {
+    size = (size + 7) & ~7u;
+    for (int i = 0; i < 2; i++) if (size && heap[i].low + size <= heap[i].high) { heap[i].low += size; return heap[i].low - size; }
+    return 0;
+}
+static void release(u32 a, u32 size) {          /* nur der jeweils letzte Block wird wieder frei */
+    size = (size + 7) & ~7u;
+    for (int i = 0; i < 2; i++) if (a && a + size == heap[i].low) heap[i].low = a;
+}
 static u8 warned[1024];
 int crashed;                      /* Fenster startet die Diskette dann neu */
 
@@ -17,13 +27,15 @@ static void vectors(u32 base, u32 rom) {
     }
 }
 void hle_boot(void) {
-    heap_low = 0x3000; crashed = 0;
+    heap[0].low = 0x80000; heap[0].high = 0xFF000;
+    heap[1].low = 0x3000; heap[1].high = 0x6FF00;
+    crashed = 0;
     /* Standard-Ausnahmevektoren: sofort zurueckkehren */
     for (int i = 2; i < 64; i++) W32(i * 4, ROM + 0x8000 + i * 8);
     vectors(EXEC, ROM); vectors(FAKE, ROM + 0x1000);
     W32(4, EXEC);
     W32(EXEC + 0x26, ~EXEC);                    /* ChkBase */
-    W32(EXEC + 0x3E, 0x80000); W32(EXEC + 0x4E, 0);
+    W32(EXEC + 0x3E, RAM_SIZE); W32(EXEC + 0x4E, 0);
     W16(EXEC + 0x14, 34); W16(FAKE + 0x14, 34);
     W32(FAKE + 0x26, 0x420); W32(FAKE + 0x32, 0x420);  /* GfxBase: Copperlisten */
     W32(0x420, 0xFFFFFFFE);
@@ -37,6 +49,8 @@ void hle_boot(void) {
     cpu.a[7] = 0x7FFF0; cpu.usp = 0x7E000;
     cpu.a[6] = EXEC; cpu.a[1] = IOREQ;
     W32(IOREQ + 0x14, FAKE); W32(IOREQ + 0x18, FAKE);
+    /* So hinterlaesst Kickstart den Block nach dem Lesen des Bootblocks; manche Lader bauen darauf */
+    W16(IOREQ + 0x1C, 2); W32(IOREQ + 0x24, 1024); W32(IOREQ + 0x28, 0x70000);
     /* Bootcode laeuft im Benutzermodus mit freigegebenen Interrupts */
     cpu.usp -= 4; W32(cpu.usp, ROM + 0x9000);
     set_sr(&cpu, 0);
@@ -72,6 +86,11 @@ int hle_call(Cpu *c) {
         c->cyc -= 60;
         return 1;
     }
+    if (id == 0x9000 && !d[0] && a[0] && a[0] < RAM_SIZE) {   /* Bootblock nennt in a0 die Startadresse */
+        a[7] -= 4; W32(a[7], ROM + 0x9008);
+        c->pc = a[0];
+        return 1;
+    }
     if (id >= 0x9000) { fprintf(stderr, "Bootcode ist zurueckgekehrt (d0=%x a0=%x)\n", d[0], a[0]); c->stopped = 1; c->cyc = 0; return 1; }
     int lib = id >> 12, n = (id & 0xFFF) / 8, off = n * 6;
     c->cyc -= 200;
@@ -96,14 +115,19 @@ int hle_call(Cpu *c) {
             break; }
         case 156: { u32 ret = R32(a[7]); c->ssp = d[0]; c->usp = a[7] + 4; set_sr(c, 0); a[7] = c->usp - 4; W32(a[7], ret); break; }
         case 198: case 204: {                   /* AllocMem, AllocAbs */
-            u32 size = (d[0] + 7) & ~7u;
             if (off == 204) { r = a[1]; break; }
             if (d[1] & 4) break;                /* kein Fast-RAM */
-            if (heap_low + size < heap_high) { r = heap_low; heap_low += size; if (d[1] & 0x10000) for (u32 i = 0; i < size; i += 4) W32(r + i, 0); }
+            r = alloc(d[0]);
+            if (r && d[1] & 0x10000) for (u32 i = 0; i < d[0]; i += 4) W32(r + i, 0);
+            if (verbose) fprintf(stderr, "[boot] AllocMem(%x, %x) = %x\n", d[0], d[1], r);
             break; }
-        case 210: break;
-        case 216: r = d[1] & 4 ? 0 : heap_high - heap_low; break;
-        case 294: r = 0x2600; break;            /* FindTask */
+        case 210: release(a[1], d[0]); break;
+        case 216: {                             /* AvailMem: Summe oder groesster Block */
+            u32 x = heap[0].high - heap[0].low, y = heap[1].high - heap[1].low;
+            r = d[1] & 4 ? 0 : d[1] & 0x20000 ? (x > y ? x : y) : x + y;
+            break; }
+        case 294: r = a[1] ? 0 : 0x2600; break; /* FindTask: nur der eigene Task */
+        case 288: break;                        /* RemTask */
         case 408: case 552: case 498: r = FAKE; break;
         case 444: W32(a[1] + 0x14, FAKE); break;
         case 456: case 462: case 474: r = do_io(a[1]); break;

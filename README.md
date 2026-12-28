@@ -113,7 +113,7 @@ Diskette wird nur quittiert.
 
 ### Remaster-Optionen
 
-Die übersetzten Programme verstehen zusätzlich (frei kombinierbar, das Spiel selbst läuft unverändert):
+Die übersetzten Programme verstehen zusätzlich (frei kombinierbar; nur `--wide` greift über das Profil ins Spiel ein, siehe unten):
 
 | Option | Wirkung |
 |---|---|
@@ -137,8 +137,20 @@ Die Laufzeit verfolgt durch jeden Blit, aus welcher Quellgrafik ein Pixel stammt
 ohne Wissen über das Spiel, solange es mit dem Blitter zeichnet; Masken, Überdeckung und Farbblenden bleiben
 erhalten. Hardware-Sprites (in Turrican II die Spielfigur) und mit der CPU Gezeichnetes werden nicht ersetzt.
 
-Breitbild braucht eine Profildatei mit den Adressen der Kachelkarte (`hint` darin blendet einen Bedienhinweis ein). Gegner erscheinen in den Randstreifen
-nicht, weil das Spiel sie dort nicht zeichnet. Pakete enthalten Originalgrafik und gehören nicht ins Repo.
+Breitbild braucht eine Profildatei mit den Adressen der Kachelkarte (`hint` darin blendet einen Bedienhinweis ein).
+Das Originalspiel zeichnet Gegner nur im alten Bildausschnitt und lässt sie erst an dessen Rand entstehen. Das Profil
+gleicht das aus:
+
+| Zeile | Bedeutung |
+|---|---|
+| `objects`, `shots`, `fine`, `buffers` | Objektliste, Schüsse, Feinverschiebung, Bildpuffer: Gegner und Schüsse werden in den Randstreifen nachgezeichnet |
+| `patch ADRESSE ALT NEU`, `code ADRESSE NEU` | Eingriff an fester Adresse, nur wenn alle alten Bytes stimmen |
+| `level VON BIS`, `find ALT NEU` | Befehlsfolge im nachgeladenen Levelcode suchen und ersetzen, sobald ein Level läuft |
+
+In Turrican II werden Gegner dadurch im Breitbild etwas früher aktiv als im Original. Wird das Breitbild abgeschaltet,
+stellt die Laufzeit den Originalcode wieder her. Das Grafikformat der nachgezeichneten Figuren ist das von Turrican II.
+
+Pakete enthalten Originalgrafik und gehören nicht ins Repo.
 
 ## Stand
 

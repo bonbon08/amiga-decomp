@@ -24,4 +24,11 @@ void rm_blit_word(u32 d, int x, int y, u16 av, u16 bv, u16 cv, u32 a, u32 aold, 
 void rm_fetch(int line, u32 plane0, int x0, int words, int hires, int planes, int interleaved);
 void rm_line(int line, const u8 *pix, const u16 *spr, const u32 *palette, int open, int hs, int he);
 void rm_frame(void);
+void rm_camera(int *x, int *y);              /* Kachelkamera des Spiels in Pixeln */
+/* objects.c */
+int rm_objects_profile(const char *line);
+void rm_objects_blit(u32 dst);
+void rm_objects_show(u32 plane0);
+void rm_objects_draw(int x0, int x1, void (*plot)(int x, int y, int v));
+void rm_patches(int on, int level);
 #endif

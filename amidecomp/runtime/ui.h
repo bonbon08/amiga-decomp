@@ -1,0 +1,59 @@
+#ifndef UI_H
+#define UI_H
+#include <SDL.h>
+#include "amiga.h"
+#include "remaster.h"
+
+/* Aktionen, die sich auf Tasten und Controllerknoepfe legen lassen */
+enum { A_UP, A_DOWN, A_LEFT, A_RIGHT, A_FIRE, A_FIRE2, A_SPACE, A_ESC, A_RETURN, A_MOUSE, A_MENU, A_N };
+extern const char *action_name[A_N];
+
+/* Belegung: Taste, Knopf, Achse (Nummer * 2 + negativ) oder Steuerkreuz (Nummer * 4 + Richtung) */
+enum { B_NONE, B_KEY, B_BUTTON, B_AXIS, B_HAT };
+typedef struct { int kind, id; } Bind;
+
+enum { ASPECT_ORIGINAL, ASPECT_4_3, ASPECT_16_10, ASPECT_16_9, ASPECT_21_9, ASPECT_FILL, ASPECT_N };
+enum { SRC_ALL, SRC_KEYBOARD, SRC_PAD };
+typedef struct {
+    int fullscreen, aspect, integer, volume, port1, source;
+    int wide, sky, smooth, scale;            /* -1: wie auf der Befehlszeile */
+    char guid[40], pad_name[80], audio[128];
+    Bind key[A_N][2];
+} Settings;
+extern Settings set;
+
+/* Belegungen gelten je Controllermodell (GUID) */
+typedef struct { char guid[40]; int raw; Bind b[A_N][2]; } PadMap;
+typedef struct { SDL_GameController *gc; SDL_Joystick *j; SDL_JoystickID id; char name[80]; PadMap *map; i16 rest[16]; } Pad;
+extern Pad pads[8];
+extern int n_pads;
+
+void settings_load(void);
+void settings_save(void);
+void keys_default(void);
+void pad_default(PadMap *m);
+void bind_name(const Bind *b, const Pad *p, char *out, int max);
+void bind_set(Bind table[A_N][2], int action, int slot, Bind b);
+
+void pads_event(const SDL_Event *e);          /* An- und Abstecken */
+Pad *pad_current(void);                       /* Controller, dessen Belegung bearbeitet wird */
+int pad_capture(Pad *p, Bind *out);           /* gerade betaetigter Knopf */
+void pad_rest(Pad *p);                        /* Ruhelage der Achsen merken */
+int pad_nav(void);                            /* Menuebedienung: Bits wie joy, 16 = ok, 32 = zurueck */
+int input_poll(void);                         /* setzt joy/Amiga-Tasten; 1 = Menue gewuenscht */
+void input_key(const SDL_KeyboardEvent *k);
+void input_release(void);                     /* alles loslassen, Gehaltenes bis zum Loslassen ignorieren */
+
+/* Menue */
+enum { DO_NOTHING, DO_CLOSE, DO_RESTART, DO_QUIT, DO_STEP, DO_AUDIO, DO_TONE, DO_WINDOW };
+extern int menu_open;
+extern int audio_ok;
+void ui_init(SDL_Renderer *r);
+void ui_text(SDL_Renderer *r, float x, float y, float scale, u32 color, const char *s);
+int ui_columns(const char *s);
+void ui_banner(SDL_Renderer *r, const char *s);
+void menu_show(void);
+int menu_event(const SDL_Event *e);           /* liefert DO_... */
+int menu_tick(void);
+void menu_draw(SDL_Renderer *r);
+#endif

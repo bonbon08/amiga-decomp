@@ -12,3 +12,5 @@ tile_h 20
 planes 4
 # Bildpuffer des Spielfelds; Zeilen aus anderen Puffern (Statusleiste) werden nicht erweitert
 screens 5aa40 80000
+# hint: von bis bytes text - Hinweis, solange der Prozessor dort steht (Trainermenue der Apex-Fassung)
+hint 300bc 30600 203900dff004 Pfeil runter halten bis START GAME AT LEVEL 1, dann Strg oder Enter (dieses Menü hat keinen Ton)

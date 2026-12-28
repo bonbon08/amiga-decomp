@@ -100,7 +100,11 @@ Das Ergebnis ist ein Linux-Programm (SDL2) samt lesbarem `code.c`. Kickstart wir
 
 Optionen des fertigen Programms: `--frames N` (ohne Fenster), `--shots DIR --every N`, `--wav DATEI`,
 `--input DATEI`, `--interpret`, `--verify N` (jeden N-ten Block gegen den Interpreter rechnen), `--real-disk`.
-Tasten: Pfeile, Strg = Feuer, F11 = Vollbild; Gamepads werden erkannt.
+
+**Bedienung:** Pfeile, Strg oder Enter = Feuer, F11 = Vollbild, **F12 = Einstellungen** (am Controller Start). Dort lassen sich
+Tastatur und Controller frei belegen (zwei Tasten je Aktion, Belegung je Controllermodell), Eingabegerät, Seitenverhältnis, Vollbild,
+Remaster-Optionen, Lautstärke und Tonausgabe wählen. Controller dürfen im Betrieb ein- und ausgesteckt werden. Gespeichert wird in
+`~/.config/amidecomp/einstellungen.txt`; die Bildoptionen dort gehen denen der Befehlszeile vor.
 
 Getestet mit Turrican II (alle fünf Welten) und drei Trackloader-Demos, alle ohne Anpassung am Code.
 
@@ -133,7 +137,7 @@ Die Laufzeit verfolgt durch jeden Blit, aus welcher Quellgrafik ein Pixel stammt
 ohne Wissen über das Spiel, solange es mit dem Blitter zeichnet; Masken, Überdeckung und Farbblenden bleiben
 erhalten. Hardware-Sprites (in Turrican II die Spielfigur) und mit der CPU Gezeichnetes werden nicht ersetzt.
 
-Breitbild braucht eine Profildatei mit den Adressen der Kachelkarte. Gegner erscheinen in den Randstreifen
+Breitbild braucht eine Profildatei mit den Adressen der Kachelkarte (`hint` darin blendet einen Bedienhinweis ein). Gegner erscheinen in den Randstreifen
 nicht, weil das Spiel sie dort nicht zeichnet. Pakete enthalten Originalgrafik und gehören nicht ins Repo.
 
 ## Stand

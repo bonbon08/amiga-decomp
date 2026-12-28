@@ -193,7 +193,8 @@ Pakete enthalten Originalgrafik und gehören nicht ins Repo.
 - [x] 6. Übersetzer 68000 → C mit allgemeiner Amiga-Laufzeit
 - [x] 7. Remaster-Optionen: Breitbild, HD, Verläufe, Grafikpakete
 
-Nicht unterstützt: Long-Filename-Disketten (DOS\6, DOS\7) und Extended ADF.
+Extended ADF (`UAE--ADF`) versteht die Laufzeit samt roher Spuren; Dateien holt das Werkzeug daraus nur bei Turrican II.
+Nicht unterstützt: Long-Filename-Disketten (DOS\6, DOS\7) und die neuere Form `UAE-1ADF`.
 
 ## Tests
 

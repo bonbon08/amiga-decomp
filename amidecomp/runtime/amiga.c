@@ -108,30 +108,55 @@ static void key_poll(void) {
 }
 
 /* -- Laufwerk --------------------------------------------------------- */
-#define TRACK_BYTES 12668
-static struct { u8 *data; u32 size; int cyl, motor, change; } drive[4];
+#define TRACK_BYTES 12668                /* AmigaDOS-Spur */
+#define TRACK_MAX 16384
+#define DISK_MAX 0x280000
+/* ext: erweitertes ADF ("UAE--ADF") mit 160 Spuren; Marke 0 = Sektoren wie im ADF, sonst rohe MFM-Daten nach der Marke */
+static struct { u8 *data; u32 size; int cyl, motor, change, ext; } drive[4];
 static int dsk_armed, dsk_left, dsk_synced;
 static u64 dsk_done, dsk_pos_time;
-static u8 track[TRACK_BYTES];
+static u8 track[TRACK_MAX];
+static u32 track_len = TRACK_BYTES;
 static int track_key = -1;
 static u64 disk_id;
 u64 disk_hash(void) { return disk_id; }
 
+/* Lage einer Spur im Abbild; liefert die vorhandenen Bytes */
+static u32 track_at(int n, int t, u32 *off, u16 *sync, u32 *len) {
+    *sync = 0; *len = 5632; *off = (u32)t * 5632;
+    if (drive[n].ext) {
+        if (t >= 160) return 0;
+        const u8 *h = drive[n].data + 8;
+        *off = 648;
+        for (int i = 0; i < t; i++) *off += h[i * 4 + 2] << 8 | h[i * 4 + 3];
+        *sync = h[t * 4] << 8 | h[t * 4 + 1];
+        *len = h[t * 4 + 2] << 8 | h[t * 4 + 3];
+    }
+    if (*off >= drive[n].size) return 0;
+    return drive[n].size - *off < *len ? drive[n].size - *off : *len;
+}
 int disk_insert(int n, const char *path) {
     FILE *f = res_open(path, "rb");
     if (!f) return 0;
     free(drive[n].data);
-    drive[n].data = calloc(1, 0x200000);
-    drive[n].size = fread(drive[n].data, 1, 0x200000, f);
+    drive[n].data = calloc(1, DISK_MAX);
+    drive[n].size = fread(drive[n].data, 1, DISK_MAX, f);
     drive[n].change = 1;
+    drive[n].ext = drive[n].size > 648 && !memcmp(drive[n].data, "UAE--ADF", 8);
     track_key = -1;
     if (!n) disk_id = fnv(drive[n].data, drive[n].size, FNV);
     fclose(f);
-    return drive[n].size >= 901120;
+    return drive[n].ext || drive[n].size >= 901120;
 }
 int disk_read(int n, u32 off, u8 *dst, u32 len) {
-    if (!drive[n].data || off + len > drive[n].size) return 0;
-    memcpy(dst, drive[n].data + off, len);
+    if (!drive[n].data) return 0;
+    while (len) {
+        u32 at, size, in = off % 5632, part = 5632 - in < len ? 5632 - in : len;
+        u16 sync;
+        if (track_at(n, off / 5632, &at, &sync, &size) < in + part || sync) return 0;
+        memcpy(dst, drive[n].data + at + in, part);
+        off += part; dst += part; len -= part;
+    }
     return 1;
 }
 static void put_mfm(u8 *out, const u8 *in, int n, u8 *prev) { /* ungerade, dann gerade Bits */
@@ -146,10 +171,22 @@ static void build_track(int n, int t) {
     if (track_key == (n << 8 | t)) return;
     track_key = n << 8 | t;
     memset(track, 0xAA, sizeof track);
-    if (!drive[n].data || (u32)(t + 1) * 5632 > drive[n].size) return;
+    track_len = TRACK_BYTES;
+    if (!drive[n].data) return;
+    u32 at, size;
+    u16 sync;
+    u32 have = track_at(n, t, &at, &sync, &size);
+    if (sync) {
+        if (size + 2 > TRACK_MAX) size = TRACK_MAX - 2;
+        track[0] = sync >> 8; track[1] = sync;
+        memcpy(track + 2, drive[n].data + at, have < size ? have : size);
+        track_len = (size + 2) & ~1u;
+        return;
+    }
+    if (have < 5632) return;
     for (int s = 0; s < 11; s++) {
         u8 *p = track + s * 1088, prev = 0, head[20] = {0xFF, t, s, 11 - s}, sum[4];
-        const u8 *data = drive[n].data + t * 5632 + s * 512;
+        const u8 *data = drive[n].data + at + s * 512;
         p[4] = p[6] = 0x44; p[5] = p[7] = 0x89;
         prev = 0x89;
         put_mfm(p + 8, head, 4, &prev);
@@ -207,22 +244,22 @@ static void disk_start(u16 v) {
     dsk_done = now() + cost;
     if (v & 0x4000 || d < 0 || !drive[d].data) return;   /* Schreiben wird nur quittiert */
     build_track(d, cur_track(d));
-    u32 p = (u32)(now() / 28) % (TRACK_BYTES / 2) * 2, dst = PTR(DSKPTH);
+    u32 p = (u32)(now() / 28) % (track_len / 2) * 2, dst = PTR(DSKPTH);
     if (REG(ADKCON) & 0x400) {
         u16 sync = REG(DSKSYNC);
-        int i;
-        for (i = 0; i < TRACK_BYTES / 2; i++) {
-            p = (p + 2) % TRACK_BYTES;
+        u32 i;
+        for (i = 0; i < track_len / 2; i++) {
+            p = (p + 2) % track_len;
             if ((track[p] << 8 | track[p + 1]) == sync) break;
         }
-        if (i == TRACK_BYTES / 2) { dsk_done = 0; return; }   /* Marke fehlt: DMA beginnt nie */
-        p = (p + 2) % TRACK_BYTES;
+        if (i == track_len / 2) { dsk_done = 0; return; }   /* Marke fehlt: DMA beginnt nie */
+        p = (p + 2) % track_len;
         irq_raise(12);
     }
     for (int i = 0; i < words; i++) {
         W16(dst & (RAM_SIZE - 2), track[p] << 8 | track[p + 1]);
         dst += 2;
-        p = (p + 2) % TRACK_BYTES;
+        p = (p + 2) % track_len;
     }
     set_ptr(DSKPTH, dst);
 }
@@ -695,7 +732,7 @@ static u16 reg_read(int r) {
         u16 s = 0;
         if (d >= 0 && drive[d].motor) {
             build_track(d, cur_track(d));
-            u32 p = (u32)(now() / 114) % TRACK_BYTES;
+            u32 p = (u32)(now() / 114) % track_len;
             s = 0x8000 | track[p];
             if ((track[p & ~1] << 8 | track[p | 1]) == REG(DSKSYNC)) s |= 0x1000;
         }

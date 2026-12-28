@@ -183,6 +183,11 @@ INIT, TICK, STOP, SONG, EFFECT = 0x1F024, 0x1F014, 0x1F018, 0x1F01C, 0x1F04C
 CODE, POSITION, STATE = 0x1F000, 0x20462, 0x201DC
 PLAYER = bytes.fromhex("60000fb4600000566000 0fac".replace(" ", ""))   # Sprungtabelle ab INIT-0x14
 MDAT, SMPL = 0x30000, 0x40000
+# Titelmusik (MUS0, nur auf dem Original): eigener siebenstimmiger Abspieler hinter den Noten, laeuft nur an fester Adresse
+TITLE_BASE, TITLE_MIX, TITLE_RATE = 0x27000, 0x47D66, 0x12      # Ladeadresse der Datei, Mischpuffer, Mischrate
+TITLE = {"INIT": 0x3F536, "TICK": 0x3F526, "STOP": 0x3F522, "SONG": 0x3F52E, "RATE": 0x3F582, "IRQ": 0x3FE00}
+TITLE_PLAYING, TITLE_POSITION = 0x40C16, 0x41158
+TITLE_CODE = bytes.fromhex("600013c66000005e600013be")
 EFFECTS = 0x200                     # Effekttabelle in den Noten, 8 Bytes je Eintrag
 
 
@@ -200,6 +205,10 @@ def split_music(data: bytes) -> tuple[bytes, bytes]:
     return data[at:], data[:at]
 
 
+def has_title_player(data: bytes) -> bool:
+    return data[TITLE["STOP"] - TITLE_BASE:][:len(TITLE_CODE)] == TITLE_CODE
+
+
 def measure(code: bytes, mdat: bytes, smpl: bytes) -> list[Song]:
     """Laesst jedes Stueck im 68000-Emulator durchlaufen und sucht den Ruecksprung."""
     word = lambda a: struct.unpack_from(">H", mdat, a)[0]
@@ -212,31 +221,43 @@ def measure(code: bytes, mdat: bytes, smpl: bytes) -> list[Song]:
         if first > last or last >= 0x1FF or (first, last, speed) in seen or last >= rows:
             continue
         command = lambda r: tuple(word(table + r * 16 + k * 2) for k in range(4))
-        if command(first)[0] == 0xEFFE or (first, last) == (0, 0):   # Rest einer Vorlage
+        if (first, last) == (0, 0) or command(first)[:2] in ((0xEFFE, 0), (0xEFFE, 1)):   # Rest einer Vorlage
             continue
         seen.add((first, last, speed))
         m = emu.Machine()
-        for addr, data in ((CODE, code), (MDAT, mdat), (SMPL, smpl)):
-            m.write(addr, data)
-        m.call(INIT, {"d0": MDAT, "d1": SMPL}); m.call(STOP, {}); m.call(SONG, {"d0": n})
+        title = has_title_player(smpl + mdat)
+        if title:
+            m.write(TITLE_BASE, smpl + mdat)
+            m.call(TITLE["INIT"], {"d0": TITLE_BASE + len(smpl), "d1": TITLE_BASE, "d2": TITLE_MIX})
+            m.call(TITLE["SONG"], {"d0": n})
+        else:
+            for addr, data in ((CODE, code), (MDAT, mdat), (SMPL, smpl)):
+                m.write(addr, data)
+            m.call(INIT, {"d0": MDAT, "d1": SMPL}); m.call(STOP, {}); m.call(SONG, {"d0": n})
+        playing = lambda: m.read(TITLE_PLAYING, 1)[0] if title else not m.read(STATE + 14, 1)[0] & 0x80
+
+        def enter(row: int) -> int:                        # Tempo- und Lautstaerkezeilen laufen sofort durch
+            while row <= last and command(row)[0] == 0xEFFE and command(row)[1] in ((2, 3, 4) if title else (2, 4)):
+                row += 1
+            return row
 
         def jump(row: int) -> int | None:                 # wohin geht es nach dieser Zeile endlos weiter?
-            row += 1
+            row = enter(row + 1)
             while row <= last:
                 c = command(row)
                 if c[0] != 0xEFFE or c[1] != 1:
                     return None if c[0] != 0xEFFE else -1
                 if c[3] in (0, 0xFF00):
-                    return c[2]
-                row += 1                                   # gezaehlte Wiederholung: danach geht es darunter weiter
-            return first
+                    return enter(c[2])
+                row = enter(row + 1)                       # gezaehlte Wiederholung: danach geht es darunter weiter
+            return enter(first)
 
         tick = changed = 0
         pos, loops = -1, False
         while tick - changed < 1500 and tick < 40000:
-            m.call(TICK, {})
-            now = int.from_bytes(m.read(POSITION, 2), "big")
-            if m.read(STATE + 14, 1)[0] & 0x80:            # Stueck hat sich selbst beendet
+            m.call(TITLE["TICK"] if title else TICK, {})
+            now = int.from_bytes(m.read(TITLE_POSITION if title else POSITION, 2), "big")
+            if not playing():            # Stueck hat sich selbst beendet
                 changed = tick
                 break
             if now != pos:
@@ -249,24 +270,37 @@ def measure(code: bytes, mdat: bytes, smpl: bytes) -> list[Song]:
     return songs
 
 
+def _loop(disk: bytearray, boot: bytearray, tick: bytes) -> bytes:
+    boot += bytes.fromhex("303900dff01e 08000005 67f4 33fc002000dff09c".replace(" ", "")) + tick + bytes.fromhex("60e4")
+    disk[:len(boot)] = boot
+    return bytes(disk)
+
+
 def player_disk(code: bytes, mdat: bytes, smpl: bytes, song: int | None, effect: int | None) -> bytes:
     """Startdiskette, die nur den Abspieler laedt und einmal je Bild aufruft."""
     disk, boot = bytearray(901120), bytearray(b"DOS\0" + bytes(8))
     at = 1024
-    for dst, data in ((CODE, code), (MDAT, mdat), (SMPL, smpl)):
+    title = song is not None and has_title_player(smpl + mdat)      # Effekte spielt auch der gewoehnliche Abspieler
+    for dst, data in ((TITLE_BASE, smpl + mdat),) if title else ((CODE, code), (MDAT, mdat), (SMPL, smpl)):
         disk[at:at + len(data)] = data
         size = len(data) + 511 & ~511
         boot += struct.pack(">HHH HIH HIH HIH HH", 0x337C, 2, 28, 0x237C, size, 36, 0x237C, dst, 40, 0x237C, at, 44, 0x4EAE, 0xFE38)
         at += size
     jsr = lambda a: struct.pack(">HI", 0x4EB9, a)
+    tick = TITLE["TICK"] if title else TICK
+    if title:
+        boot += struct.pack(">HIH", 0x21FC, TITLE["IRQ"], 0x70) + bytes.fromhex("33fc002000dff09a")   # nur Bildende sperren
+        boot += struct.pack(">HIHIHI", 0x203C, TITLE_BASE + len(smpl), 0x223C, TITLE_BASE, 0x243C, TITLE_MIX) + jsr(TITLE["INIT"])
+        boot += struct.pack(">H", 0x7000 | TITLE_RATE) + jsr(TITLE["RATE"])
+        boot += struct.pack(">HH", 0x303C, song or 0) + jsr(TITLE["SONG"])
+        boot += bytes.fromhex("33fcc00000dff09a")
+        return _loop(disk, boot, jsr(tick))
     boot += bytes.fromhex("33fc400000dff09a")               # Interrupts aus, das Bildende wird abgefragt
     boot += struct.pack(">HIHI", 0x203C, MDAT, 0x223C, SMPL) + jsr(INIT) + jsr(STOP)
     boot += struct.pack(">HH", 0x303C, 0xFF if song is None else song) + jsr(SONG)
     if effect is not None:
         boot += struct.pack(">HH", 0x303C, effect) + jsr(EFFECT)
-    boot += bytes.fromhex("303900dff01e 08000005 67f4 33fc002000dff09c".replace(" ", "")) + jsr(TICK) + bytes.fromhex("60e4")
-    disk[:len(boot)] = boot
-    return bytes(disk)
+    return _loop(disk, boot, jsr(tick))
 
 
 def _record(exe: Path, work: Path, disk: bytes, seconds: float) -> array.array:

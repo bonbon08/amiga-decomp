@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import decompile, disasm, emu, gfx, hunk, port, turrican2, unpack, viewer
+from . import decompile, disasm, emu, gfx, hunk, pack, port, turrican2, unpack, viewer
 from .adf import FS_NAMES, Adf, AdfError, safe_relpath
 
 
@@ -234,6 +234,18 @@ def cmd_port(a) -> int:
     return 0
 
 
+def cmd_pack(a) -> int:
+    root = Path(a.dir)
+    if a.dump:
+        print(f"{pack.extract([Path(d) for d in a.dump], root / 'orig')} Grafiken in {root / 'orig'}")
+    if a.auto:
+        print(f"{pack.upscale(root / 'orig', root / 'hd')} Grafiken automatisch vergroessert nach {root / 'hd'}")
+    if (root / "hd").is_dir():
+        n, scale = pack.build(root / "orig", root / "hd", root / "pack.bin")
+        print(f"{root / 'pack.bin'}: {n} Grafiken, {scale}x")
+    return 0
+
+
 def _warnings(adf: Adf) -> int:
     for w in adf.warnings:
         print(f"Warnung: {w}", file=sys.stderr)
@@ -308,6 +320,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--frames", type=int, default=3000, help="Laenge der Messlaeufe in Bildern (50 je Sekunde)")
     s.add_argument("--play", action="store_true", help="Messlauf im Fenster selbst spielen")
     s.set_defaults(func=cmd_port)
+
+    s = sub.add_parser("pack", help="Grafikpaket fuer uebersetzte Spiele anlegen und bauen")
+    s.add_argument("dir", help="Paketordner mit orig/ (vom Spiel) und hd/ (eigene Bilder, gleiche Namen)")
+    s.add_argument("--dump", action="append", help="Mitschrift aus --dump-gfx (mehrfach moeglich)")
+    s.add_argument("--auto", action="store_true", help="hd/ automatisch als 4x-Fassung erzeugen")
+    s.set_defaults(func=cmd_pack)
     return p
 
 
@@ -315,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
     try:
         return a.func(a)
-    except (AdfError, gfx.GfxError, hunk.HunkError, decompile.GhidraError, emu.EmuError, port.PortError, OSError) as e:
+    except (AdfError, gfx.GfxError, hunk.HunkError, decompile.GhidraError, emu.EmuError, port.PortError, pack.PackError, OSError) as e:
         print(f"Fehler: {e}", file=sys.stderr)
         return 1
     except BrokenPipeError:

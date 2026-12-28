@@ -1,0 +1,22 @@
+#ifndef REMASTER_H
+#define REMASTER_H
+#include "amiga.h"
+/* Remaster-Schicht: HD-Ausgabe, Grafikpakete, Breitbild. Aus, solange rm_scale 0 ist. */
+extern int rm_scale, rm_wide, rm_sky, rm_smooth;
+extern u32 *rm_shadow;                       /* je Bit im Chip-RAM: Grafik << 19 | Pixel, 0 = unbekannt */
+extern int rm_blitting;
+extern u32 *rm_out;
+extern int rm_w, rm_h;
+
+int rm_profile(const char *path);
+int rm_pack(const char *path);
+void rm_dump_start(void);
+int rm_dump_save(const char *path);
+void rm_init(void);
+void rm_clear(u32 a, int size);
+void rm_blit_begin(u16 c0, int desc, int as, int bs, int w, int h, u32 a, int am, u32 b, int bm);
+void rm_blit_word(u32 d, int x, int y, u16 av, u16 bv, u16 cv, u32 a, u32 aold, u32 b, u32 bold, u32 c);
+void rm_fetch(int line, u32 plane0, int x0, int words, int hires, int planes, int interleaved);
+void rm_line(int line, const u8 *pix, const u16 *spr, const u32 *palette, int open, int hs, int he);
+void rm_frame(void);
+#endif

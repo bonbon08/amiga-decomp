@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "amiga.h"
+#include "remaster.h"
 
 Cpu cpu;
 u16 custom[256];
@@ -284,10 +285,12 @@ static void blit(u16 size) {
     if (desc) am = -am, bm = -bm, cm = -cm, dm = -dm;
     u16 ad = REG(BLTADAT), bd = REG(BLTBDAT), cd = REG(BLTCDAT), aold = 0, bold = 0;
     u16 bhold = desc ? bd << bs : bd >> bs;
-    static u16 line[64];
+    u32 pa = a, pb = b;
+    if (rm_shadow && use & 1) rm_blit_begin(c0, desc, as, bs, w, h, a, desc ? -am : am, b, desc ? -bm : bm);
     for (int y = 0; y < h; y++) {
         int carry = c1 >> 2 & 1;
         for (int x = 0; x < w; x++) {
+            u32 ca = a, cb = b, cc = c;
             if (use & 8) { ad = chip16(a); a += step; }
             if (use & 4) {
                 bd = chip16(b); b += step;
@@ -311,8 +314,14 @@ static void blit(u16 size) {
                 r = o;
             }
             if (r) zero = 0;
-            line[x] = r;
-            if (use & 1) { chipw(d, r); d += step; }
+            if (use & 1) {
+                rm_blitting = 1;               /* Herkunft des Ziels wird gleich noch gelesen */
+                chipw(d, r);
+                rm_blitting = 0;
+                if (rm_shadow) rm_blit_word(d, x, y, ah, bhold, cd, ca, pa, cb, pb, cc);
+                d += step;
+            }
+            pa = ca; pb = cb;
         }
         a += am * !!(use & 8); b += bm * !!(use & 4); c += cm * !!(use & 2); d += dm * (use & 1);
     }
@@ -419,6 +428,8 @@ static void fetch_line(void) {
     if (stop < start) return;
     int words = hires ? ((stop - start + 7) / 8 + 1) * 2 : (stop - start + 7) / 8 + 1;
     int x0 = hires ? (start * 2 + 9) * 2 : (start * 2 + 17) * 2;
+    if (rm_scale) rm_fetch(vpos, PTR(BPL1PT), x0 + (REG(BPLCON1) & 15) * 2, words, hires, planes,
+                           planes > 1 && PTR(BPL1PT + 4) - PTR(BPL1PT) <= 128 && REG(BPL1MOD) >= (planes - 1) * words);
     for (int p = 0; p < planes; p++) {
         u32 pt = PTR(BPL1PT + p * 4);
         int delay = REG(BPLCON1) >> (p & 1 ? 4 : 0) & 15;
@@ -582,6 +593,7 @@ static void begin_line(void) {
     /* DIW kann vom Copper in dieser Zeile gesetzt worden sein */
     if (!fetched) fetch_line();
     draw_to(512);
+    if (rm_scale) rm_line(vpos, pix, sprbuf, palette, diw_open, REG(DIWSTRT) & 0xFF, (REG(DIWSTOP) & 0xFF) | 0x100);
     audio_line();
     tod_tick(1);
 }
@@ -779,6 +791,7 @@ void amiga_frame(void) {
     }
     vpos = 0;
     if (frame_count % 10 == 0) for (int i = 0; i < 4; i++) if (drive[i].motor) cia_irq(1, 4);
+    if (rm_scale) rm_frame();
     frame_count++;
 }
 void amiga_boot(void) {

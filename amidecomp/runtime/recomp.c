@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "recomp.h"
+#include "remaster.h"
 
 enum { UNKNOWN, VALID, STALE };
 int use_translated = 1;
@@ -35,7 +36,7 @@ void recomp_init(void) {
             else codemap[a] = 1;
         }
         for (u32 p = k->start >> 8; p <= (k->end - 1) >> 8; p++) {
-            codepage[p] = 1;
+            codepage[p] |= 1;
             page_list[++n].chunk = i;
             page_list[n].next = page_first[p];
             page_first[p] = n;
@@ -49,6 +50,7 @@ void cpu_break(Cpu *c) { c->debt += c->cyc; c->cyc = 0; }
 extern Cpu cpu;
 void code_written(u32 a, int size) {
     int hit = 0;
+    if (codepage[a >> 8] & 2 && rm_shadow && !rm_blitting) rm_clear(a, size);
     for (int i = 0; i < size; i++) hit |= codemap[a + i];
     if (!hit) return;
     for (u32 p = a >> 8; p <= (a + size - 1) >> 8; p++)

@@ -105,6 +105,35 @@ Tasten: Pfeile, Strg = Feuer, F11 = Vollbild; Gamepads werden erkannt.
 Grenzen: OCS/PAL, 1 MB Chip-RAM, CPU-Zeit auf Rasterzeilen genau, keine Kollisionsregister, Schreiben auf
 Diskette wird nur quittiert.
 
+### Remaster-Optionen
+
+Die übersetzten Programme verstehen zusätzlich (frei kombinierbar, das Spiel selbst läuft unverändert):
+
+| Option | Wirkung |
+|---|---|
+| `--wide --profile amidecomp/profiles/turrican2.txt` | 16:9 mit zusätzlich sichtbaren Levelteilen statt Streckung |
+| `--smooth-sky` | Copper-Farbstufen werden ein stufenloser Verlauf |
+| `--hd N`, `--smooth` | N-fache Auflösung, geglättete Kanten (2x oder 4x) |
+| `--pack pack.bin` | eigene HD-Grafiken |
+| `--dump-gfx DATEI` | benutzte Grafiken für ein Paket mitschneiden |
+
+Grafikpaket anlegen:
+
+```sh
+out/port/spiel spiel.adf --dump-gfx g.bin          # spielen, danach Fenster schließen
+amidecomp pack meinpaket --dump g.bin --auto       # orig/*.png und automatische 4x-Fassung in hd/
+# hd/*.png bearbeiten (gleicher Name, einheitliches Vielfaches der Größe), dann:
+amidecomp pack meinpaket
+out/port/spiel spiel.adf --pack meinpaket/pack.bin
+```
+
+Die Laufzeit verfolgt durch jeden Blit, aus welcher Quellgrafik ein Pixel stammt. Pakete funktionieren deshalb
+ohne Wissen über das Spiel, solange es mit dem Blitter zeichnet; Masken, Überdeckung und Farbblenden bleiben
+erhalten. Hardware-Sprites (in Turrican II die Spielfigur) und mit der CPU Gezeichnetes werden nicht ersetzt.
+
+Breitbild braucht eine Profildatei mit den Adressen der Kachelkarte. Gegner erscheinen in den Randstreifen
+nicht, weil das Spiel sie dort nicht zeichnet. Pakete enthalten Originalgrafik und gehören nicht ins Repo.
+
 ## Stand
 
 - [x] 1. ADF lesen (OFS/FFS, Links, Prüfsummen, Bootblock, `.adz`)
@@ -113,6 +142,7 @@ Diskette wird nur quittiert.
 - [x] 4. Pseudo-C über Ghidra
 - [x] 5. Entpacker: PowerPacker, Imploder, Turrican II
 - [x] 6. Übersetzer 68000 → C mit allgemeiner Amiga-Laufzeit
+- [x] 7. Remaster-Optionen: Breitbild, HD, Verläufe, Grafikpakete
 
 Nicht unterstützt: Long-Filename-Disketten (DOS\6, DOS\7) und Extended ADF.
 

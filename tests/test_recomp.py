@@ -16,6 +16,7 @@ RT = Path(m68k2c.__file__).parent / "runtime"
 STUB = '''#include "cpu.h"
 Cpu cpu; u32 hw_read(u32 a, int s) { return 0; } void hw_write(u32 a, u32 v, int s) {}
 void hw_reset(Cpu *c) {} int hle_call(Cpu *c) { return 0; }
+u32 *rm_shadow; int rm_blitting; void rm_clear(u32 a, int n) {}
 '''
 pytestmark = pytest.mark.skipif(not shutil.which("gcc"), reason="gcc fehlt")
 SIZE = 0x100000
@@ -331,3 +332,28 @@ def test_translated_depacker_on_turrican(tmp_path):
     native, interp = (C.c_uint64.in_dll(lib, n).value for n in ("n_native", "n_interp"))
     print(len(good), "Dateien gleich,", native, "uebersetzte Bloecke,", interp, "Interpreterschritte")
     assert good == [f.name for f in packed] and len(good) == 16
+
+
+def test_pack_roundtrip(tmp_path):
+    from PIL import Image
+
+    from amidecomp import pack
+    px = [(200, 10, 20, 255)] * 256
+    px[0] = (0, 0, 0, 0)
+    raw = b"".join(bytes((b, g, r, a)) for r, g, b, a in px)
+    key = 0x1234567890ABCDEF
+    (tmp_path / "d.bin").write_bytes(b"AMDP" + (1).to_bytes(4, "little") + key.to_bytes(8, "little")
+                                     + (16).to_bytes(4, "little") * 2 + raw)
+    assert pack.extract([tmp_path / "d.bin"], tmp_path / "orig") == 1
+    img = Image.open(tmp_path / "orig" / f"{key:016x}.png")
+    assert img.getpixel((5, 5)) == (200, 10, 20, 255) and img.getpixel((0, 0))[3] == 0
+    assert pack.upscale(tmp_path / "orig", tmp_path / "hd") == 1
+    assert pack.build(tmp_path / "orig", tmp_path / "hd", tmp_path / "p.bin") == (1, 4)
+    data = (tmp_path / "p.bin").read_bytes()
+    assert data[:4] == b"AMPK" and len(data) == 12 + 16 + 256 * 3 + 256 * 16 * 4
+    assert data[12 + 16 + 256 * 3 + 3] == 0  # ungesehenes Pixel bleibt durchsichtig
+    Image.new("RGBA", (30, 30)).save(tmp_path / "hd" / f"{key:016x}.png")
+    with pytest.raises(pack.PackError):
+        pack.build(tmp_path / "orig", tmp_path / "hd", tmp_path / "p.bin")
+    with pytest.raises(pack.PackError):
+        pack.read_dump(b"AMDP" + (1).to_bytes(4, "little") + b"kurz")

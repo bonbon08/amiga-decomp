@@ -1,0 +1,395 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include "remaster.h"
+
+int rm_scale, rm_wide, rm_sky, rm_smooth, rm_blitting;
+u32 *rm_shadow, *rm_out;
+int rm_w, rm_h;
+
+#define POS_BITS 19
+#define MAX_ASSETS (1 << (32 - POS_BITS))
+#define LW 512
+
+/* -- Herkunft: welche Quellgrafik steckt hinter jedem Pixel? ---------- */
+typedef struct { u64 hash; int w, h; i32 pack; u32 *seen; int lines; } Asset;
+static Asset assets[MAX_ASSETS];
+static int n_assets = 1, dumping;
+static i32 table[1 << 15];
+
+typedef struct { u64 hash; u32 w, h; const u8 *ref, *hd; } PackItem;
+static PackItem *pack;
+static int n_pack, pack_scale;
+
+static int asset_id(u32 src, int w, int h, int mod) {
+    if ((u64)w * 16 * h >= 1u << POS_BITS) return 0;
+    u64 k = 1469598103934665603ull ^ (u64)w << 32 ^ h;
+    int any = 0;
+    for (int y = 0; y < h; y++, src += w * 2 + mod)
+        for (int x = 0; x < w; x++) { u16 v = R16((src + x * 2) & (RAM_SIZE - 2)); any |= v; k = (k ^ v) * 1099511628211ull; }
+    if (!any) return 0;
+    for (u32 i = k >> 40 & 0x7FFF;; i = (i + 1) & 0x7FFF) {
+        if (!table[i]) {
+            if (n_assets >= MAX_ASSETS) return 0;
+            Asset *a = &assets[n_assets];
+            a->hash = k; a->w = w * 16; a->h = h; a->pack = -1;
+            for (int p = 0; p < n_pack; p++) if (pack[p].hash == k) a->pack = p;
+            return table[i] = n_assets++;
+        }
+        if (assets[table[i]].hash == k) return table[i];
+    }
+}
+void rm_clear(u32 a, int size) {
+    memset(rm_shadow + (size_t)a * 8, 0, (size_t)size * 32);
+}
+
+/* Aus den Minterms ablesen, welcher Kanal das Ausgabepixel liefert: route[a << 2 | b << 1 | c].
+ * Ein Kanal dient als Maske und waehlt zwischen den beiden anderen, sich selbst (gesetzt) und nichts. */
+static u8 route[8];
+static struct { int desc, as, bs, w, h, ia, ib; } bl;
+static void find_route(int lf) {
+    static int last = -1;
+    if (lf == last) return;
+    last = lf;
+    int copy = lf == 0xF0 ? 'A' : lf == 0xCC ? 'B' : lf == 0xAA ? 'C' : 0;
+    memset(route, copy, 8);
+    if (copy) return;
+    for (int m = 2; m >= 0; m--) {          /* Maskenkanal: Bit 2 = A, 1 = B, 0 = C */
+        int p = m == 2 ? 1 : 2, q = m == 0 ? 1 : 0, ok = 1;
+        u8 src[2] = {0, 0};
+        for (int v = 0; v < 2; v++) {
+            int f = 0;
+            for (int i = 0; i < 4; i++) f |= (lf >> (v << m | (i >> 1) << p | (i & 1) << q) & 1) << i;
+            if (f == 12) src[v] = 'C' - p; else if (f == 10) src[v] = 'C' - q;
+            else if (f == 15) src[v] = 'C' - m; else if (f) ok = 0;
+        }
+        if (!ok) continue;
+        for (int i = 0; i < 8; i++) route[i] = src[i >> m & 1];
+        return;
+    }
+}
+static int graphic(u32 a, int w, int h, int mod) {   /* 0, wenn die Quelle selbst ein Bildpuffer ist */
+    return codepage[(a & (RAM_SIZE - 1)) >> 8] & 2 ? 0 : asset_id(a, w, h, mod);
+}
+void rm_blit_begin(u16 c0, int desc, int as, int bs, int w, int h, u32 a, int am, u32 b, int bm) {
+    int use = c0 >> 8 & 15;
+    find_route(c0 & 255);
+    bl.desc = desc; bl.as = as; bl.bs = bs; bl.w = w; bl.h = h; bl.ia = bl.ib = 0;
+    int needs_a = 0, needs_b = 0;
+    for (int i = 0; i < 8; i++) needs_a |= route[i] == 'A', needs_b |= route[i] == 'B';
+    if (desc) { a -= (w * 2 + am) * (h - 1) + (w - 1) * 2; b -= (w * 2 + bm) * (h - 1) + (w - 1) * 2; }
+    if (needs_a && use & 8) bl.ia = graphic(a, w, h, am);
+    if (needs_b && use & 4) bl.ib = graphic(b, w, h, bm);
+}
+static u32 origin(u32 cur, u32 old, int sh, int p, int id, int x, int y) {
+    int q = bl.desc ? p + sh : p - sh, px = (bl.desc ? bl.w - 1 - x : x) * 16 + q;
+    u32 addr = q < 0 ? old + 0 : q > 15 ? old : cur;
+    u32 have = rm_shadow[(size_t)(addr & (RAM_SIZE - 2)) * 8 + (q & 15)];
+    if (have) return have;
+    if (!id || px < 0 || px >= bl.w * 16) return 0;
+    return (u32)id << POS_BITS | ((bl.desc ? bl.h - 1 - y : y) * bl.w * 16 + px);
+}
+void rm_blit_word(u32 d, int x, int y, u16 av, u16 bv, u16 cv, u32 a, u32 aold, u32 b, u32 bold, u32 c) {
+    u32 res[16];
+    d &= RAM_SIZE - 2;
+    if (!av && !bv && route[0] == 'C' && route[1] == 'C') memcpy(res, rm_shadow + (size_t)(c & (RAM_SIZE - 2)) * 8, sizeof res);
+    else if (!bl.as && !memcmp(route, "AAAAAAAA", 8)) {
+        const u32 *from = rm_shadow + (size_t)(a & (RAM_SIZE - 2)) * 8;
+        u32 pos = bl.ia ? (u32)bl.ia << POS_BITS | ((bl.desc ? bl.h - 1 - y : y) * bl.w + (bl.desc ? bl.w - 1 - x : x)) * 16 : 0;
+        for (int p = 0; p < 16; p++) res[p] = from[p] ? from[p] : pos ? pos + p : 0;
+    } else for (int p = 0; p < 16; p++) {
+        int r = route[(av >> (15 - p) & 1) << 2 | (bv >> (15 - p) & 1) << 1 | (cv >> (15 - p) & 1)];
+        res[p] = r == 'A' ? origin(a, aold, bl.as, p, bl.ia, x, y) : r == 'B' ? origin(b, bold, bl.bs, p, bl.ib, x, y)
+               : r == 'C' ? rm_shadow[(size_t)(c & (RAM_SIZE - 2)) * 8 + p] : 0;
+    }
+    memcpy(rm_shadow + (size_t)d * 8, res, sizeof res);
+    codepage[d >> 8] |= 2;                  /* CPU-Schreibzugriffe loeschen die Herkunft */
+}
+
+/* -- Zeilen einsammeln ------------------------------------------------ */
+typedef struct { u8 idx[LW], spr[LW]; u32 src[LW], pal[64], plane0; int open, hs, he, inter, planes, hires; } Line;
+static Line lines[LINES];
+void rm_fetch(int n, u32 p0, int x0, int words, int hires, int planes, int inter) {
+    Line *l = &lines[n];
+    l->plane0 = p0; l->inter = inter; l->planes = planes; l->hires = hires;
+    if (hires || !rm_shadow) return;
+    for (int i = 0; i < words * 16; i++) {
+        int x = x0 / 2 + i;
+        if (x < LW) l->src[x] = rm_shadow[(size_t)((p0 + i / 16 * 2) & (RAM_SIZE - 2)) * 8 + (i & 15)];
+    }
+}
+void rm_line(int n, const u8 *pix, const u16 *spr, const u32 *palette, int open, int hs, int he) {
+    Line *l = &lines[n];
+    for (int x = 0; x < LW; x++) { l->idx[x] = pix[x * 2]; l->spr[x] = spr[x] != 0; }
+    memcpy(l->pal, palette, sizeof l->pal);
+    l->open = open; l->hs = hs; l->he = he;
+}
+
+/* -- Paketdatei: "AMPK", Massstab, Anzahl; je Eintrag Hash, b, h, Original-RGB, HD-RGBA ----- */
+int rm_pack(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    u8 *d = malloc(size + 1);
+    rewind(f);
+    u32 head[3];
+    if (size < 12 || fread(d, 1, size, f) != (size_t)size || memcmp(d, "AMPK", 4)) { fclose(f); return 0; }
+    fclose(f);
+    memcpy(head, d, 12);
+    pack_scale = head[1];
+    if (pack_scale < 1 || pack_scale > 8 || head[2] > MAX_ASSETS) return 0;
+    pack = calloc(head[2] + 1, sizeof *pack);
+    size_t pos = 12;
+    for (u32 i = 0; i < head[2]; i++) {
+        if (pos + 16 > (size_t)size) return 0;
+        PackItem *p = &pack[i];
+        memcpy(&p->hash, d + pos, 8); memcpy(&p->w, d + pos + 8, 4); memcpy(&p->h, d + pos + 12, 4);
+        if (p->w > 4096 || p->h > 4096) return 0;
+        size_t n = (size_t)p->w * p->h;
+        p->ref = d + pos + 16; p->hd = p->ref + n * 3;
+        pos += 16 + n * 3 + n * 4 * pack_scale * pack_scale;
+        if (pos > (size_t)size) return 0;
+        n_pack++;
+    }
+    return n_pack;
+}
+void rm_dump_start(void) { dumping = 1; }
+int rm_dump_save(const char *path) {        /* "AMDP", Anzahl; Hash, b, h, RGBA wie auf dem Bildschirm gesehen */
+    FILE *f = fopen(path, "wb");
+    u32 n = 0;
+    if (!f) return 0;
+    fwrite("AMDP", 1, 4, f); fwrite(&n, 4, 1, f);
+    for (int i = 1; i < n_assets; i++) {
+        Asset *a = &assets[i];
+        if (!a->seen) continue;
+        u32 dim[2] = {a->w, a->lines};
+        fwrite(&a->hash, 8, 1, f); fwrite(dim, 4, 2, f);
+        fwrite(a->seen, 4, (size_t)a->w * a->lines, f);
+        n++;
+    }
+    fseek(f, 4, SEEK_SET); fwrite(&n, 4, 1, f);
+    return !fclose(f);
+}
+
+/* -- Breitbild: Kachelkarte laut Profil -------------------------------- */
+static struct { u32 match, map_ptr, tiles_ptr, map_w, map_h, cam_col, cam_row, tile_w, tile_h, planes, lo, hi; u8 bytes[32]; int n, ok; } prof;
+int rm_profile(const char *path) {
+    FILE *f = fopen(path, "r");
+    char line[256], key[32], hex[96];
+    if (!f) return 0;
+    while (fgets(line, sizeof line, f)) {
+        u32 a = 0, b = 0;
+        if (sscanf(line, "match %x %95s", &a, hex) == 2) {
+            prof.match = a;
+            for (prof.n = 0; prof.n < 32 && sscanf(hex + prof.n * 2, "%2x", &b) == 1; prof.n++) { prof.bytes[prof.n] = b; if (!hex[prof.n * 2 + 2]) { prof.n++; break; } }
+        } else if (sscanf(line, "%31s %x %x", key, &a, &b) >= 2 && key[0] != '#') {
+#define K(name) if (!strcmp(key, #name)) prof.name = a
+            K(map_ptr); K(tiles_ptr); K(map_w); K(map_h); K(cam_col); K(cam_row); K(tile_w); K(tile_h); K(planes);
+            if (!strcmp(key, "screens")) prof.lo = a, prof.hi = b;
+        }
+    }
+    fclose(f);
+    prof.ok = prof.n && prof.map_ptr && prof.tiles_ptr && prof.tile_w && prof.tile_h && prof.planes;
+    return prof.ok;
+}
+static struct { u32 map, tiles; int w, h, x, y, valid; } world;
+static int world_pixel(int x, int y) {
+    int tw = prof.tile_w, th = prof.tile_h;
+    if (x < 0 || y < 0 || x >= world.w * tw || y >= world.h * th) return -1;
+    int t = R8(world.map + x / tw * world.h + y / th);
+    u32 p = R32(world.tiles + t * 4) + (y % th) * prof.planes * (tw / 8) + x % tw / 8;
+    if (p >= RAM_SIZE - 64) return -1;
+    int v = 0, bit = 7 - (x & 7);
+    for (u32 i = 0; i < prof.planes; i++) v |= (ram[p + i * (tw / 8)] >> bit & 1) << i;
+    return v;
+}
+static int playfield(const Line *l) { return l->open && l->plane0 >= prof.lo && l->plane0 < prof.hi; }
+
+/* Herkunft eines Kartenpixels, damit Paketgrafiken auch in den Raendern erscheinen */
+static u32 world_source(int x, int y) {
+    static int cached[256], stamp[256];
+    int tw = prof.tile_w, th = prof.tile_h, t = R8(world.map + x / tw * world.h + y / th);
+    if (stamp[t] != frame_count + 1) { stamp[t] = frame_count + 1; cached[t] = asset_id(R32(world.tiles + t * 4), tw / 16, th * prof.planes, 0); }
+    return cached[t] ? (u32)cached[t] << POS_BITS | ((y % th) * prof.planes * tw + x % tw) : 0;
+}
+
+/* Lage der Kamera durch Vergleich des Bildes mit der Karte finden */
+static int match_score(int wx, int wy, int top, int bottom, int hs, int he) {
+    int hit = 0, all = 0;
+    for (int y = top + 3; y < bottom; y += 13)
+        for (int x = hs + 5 + y % 7; x < he - 4; x += 17) {
+            if (lines[y].spr[x]) continue;
+            int want = world_pixel(wx + x - hs, wy + y - top), is = lines[y].idx[x];
+            if (want <= 0 && !is) continue;
+            all++; hit += want == is;
+        }
+    return all < 20 ? 0 : hit * 1000 / all;
+}
+static void track(int top, int bottom, int hs, int he) {
+    static int px, py, rest;
+    world.valid = 0;
+    if (!prof.ok || top < 0 || memcmp(ram + prof.match, prof.bytes, prof.n)) return;
+    world.map = R32(prof.map_ptr); world.tiles = R32(prof.tiles_ptr);
+    world.w = R16(prof.map_w); world.h = R16(prof.map_h);
+    if (world.map >= RAM_SIZE || world.tiles >= RAM_SIZE || !world.w || !world.h || world.w * world.h > 0x10000) return;
+    int best = 0, bx = 0, by = 0;
+    for (int r = 0; r <= 8 && best < 900; r++)     /* zuerst nah an der letzten Lage */
+        for (int dy = -r; dy <= r; dy++)
+            for (int dx = -r; dx <= r; dx++) {
+                if (abs(dx) != r && abs(dy) != r) continue;
+                int s = match_score(px + dx, py + dy, top, bottom, hs, he);
+                if (s > best) best = s, bx = px + dx, by = py + dy;
+            }
+    if (best < 600 && ++rest % 5 == 1) {           /* sonst weitraeumig um die Spielkamera */
+        int cx = (i16)R16(prof.cam_col) * (int)prof.tile_w, cy = (i16)R16(prof.cam_row) * (int)prof.tile_h;
+        for (int dy = -48; dy <= 48; dy++) for (int dx = -48; dx <= 48; dx++) {
+            int s = match_score(cx + dx, cy + dy, top, bottom, hs, he);
+            if (s > best) best = s, bx = cx + dx, by = cy + dy;
+        }
+    }
+    if (best >= 550) { px = bx; py = by; world.x = bx; world.y = by; world.valid = 1; rest = 0; }
+    if (verbose && frame_count % 50 == 0) fprintf(stderr, "[breitbild] Bild %d Lage %d,%d Treffer %d\n", frame_count, bx, by, best);
+}
+
+/* -- Ausgabe ---------------------------------------------------------- */
+void rm_init(void) {
+    if (pack && !rm_scale) rm_scale = pack_scale;
+    if (pack && rm_scale != pack_scale) { fprintf(stderr, "Paket hat Massstab %d, nutze diesen\n", pack_scale); rm_scale = pack_scale; }
+    if (!rm_scale && (rm_wide || rm_sky || rm_smooth || dumping)) rm_scale = rm_smooth ? 4 : 1;
+    if (pack || dumping) rm_shadow = calloc((size_t)RAM_SIZE * 8, sizeof *rm_shadow);
+    if (rm_scale) rm_out = calloc((size_t)456 * 286 * rm_scale * rm_scale, sizeof *rm_out);
+}
+static u32 src_px[290][460], base[290][460];
+static u8 is_bg[290][460];
+static int mod(int hd, int cur, int ref) {   /* Blenden und Blitze des Spiels auf die HD-Farbe uebertragen */
+    if (cur == ref) return hd;
+    int v = cur < ref ? hd * cur / ref : 255 - (255 - hd) * (255 - cur) / (256 - ref);
+    return v < 0 ? 0 : v > 255 ? 255 : v;
+}
+static u32 mix(u32 a, u32 b, int t, int n) {
+    int r = ((a >> 16 & 255) * (n - t) + (b >> 16 & 255) * t) / n, g = ((a >> 8 & 255) * (n - t) + (b >> 8 & 255) * t) / n;
+    return r << 16 | g << 8 | ((a & 255) * (n - t) + (b & 255) * t) / n;
+}
+static void scale2x(const u32 *in, int w, int h, u32 *out) {
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        u32 e = in[y * w + x], b = y ? in[(y - 1) * w + x] : e, d = x ? in[y * w + x - 1] : e;
+        u32 f = x < w - 1 ? in[y * w + x + 1] : e, g = y < h - 1 ? in[(y + 1) * w + x] : e;
+        u32 *o = out + (y * 2) * w * 2 + x * 2, *q = o + w * 2;
+        int k = b != g && d != f;
+        o[0] = k && d == b ? d : e; o[1] = k && b == f ? f : e; q[0] = k && d == g ? d : e; q[1] = k && g == f ? f : e;
+    }
+}
+static void sky(int h) {                     /* Farbstufen des Coppers zu einem Verlauf glaetten */
+    static u32 col[290]; static int has[290];
+    for (int y = 0; y < h; y++) { has[y] = 0; for (int x = 0; x < rm_w / rm_scale && !has[y]; x++) if (is_bg[y][x]) col[y] = base[y][x], has[y] = 1; }
+    int S = rm_scale;
+    for (int y = 0; y < h; y++) if (has[y]) for (int s = 0; s < S; s++) {
+        double sum[3] = {0, 0, 0}, wsum = 0, pos = y + (s + 0.5) / S - 0.5;
+        for (int k = y - 9; k <= y + 9; k++) {
+            if (k < 0 || k >= h || !has[k]) continue;
+            int far = 0;
+            for (int j = k < y ? k : y; j < (k < y ? y : k); j++) {
+                if (!has[j] || !has[j + 1]) { far = 1; break; }
+                for (int c = 0; c < 24; c += 8) if (abs((int)(col[j] >> c & 255) - (int)(col[j + 1] >> c & 255)) > 0x22) far = 1;
+            }
+            double w = 9.5 - (pos > k ? pos - k : k - pos);
+            if (far || w <= 0) continue;
+            for (int c = 0; c < 3; c++) sum[c] += w * (col[k] >> c * 8 & 255);
+            wsum += w;
+        }
+        u32 v = 0;
+        for (int c = 0; c < 3; c++) v |= (u32)(sum[c] / wsum + 0.5) << c * 8;
+        u32 *o = rm_out + (size_t)(y * S + s) * rm_w;
+        for (int x = 0; x < rm_w / S; x++, o += S) if (is_bg[y][x]) for (int i = 0; i < S; i++) o[i] = v;
+    }
+}
+void rm_frame(void) {
+    int top = -1, bottom = 0, hs = 0x81, he = 0x1C1, ptop = -1, pbottom = 0, widest = 0;
+    for (int y = FB_Y0; y < LINES - 1; y++) {
+        const Line *l = &lines[y];
+        if (!l->open || !l->planes) continue;
+        if (top < 0) top = y;
+        bottom = y + 1;
+        if (l->he - l->hs > widest) widest = l->he - l->hs, hs = l->hs, he = l->he;
+        if (playfield(l)) { if (ptop < 0) ptop = y; pbottom = y + 1; }
+    }
+    if (top < 0) top = 44, bottom = 256;
+    static int ch = 216;
+    if (rm_wide) ch = bottom - top > 216 ? 256 : 216; else ch = 286;
+    int cw = rm_wide ? (ch == 216 ? 384 : 456) : 376, S = rm_scale;
+    rm_w = cw * S; rm_h = ch * S;
+    int y0 = rm_wide ? (top + bottom - ch) / 2 : FB_Y0, x0 = rm_wide ? (hs + he - cw) / 2 : FB_X0;
+    if (y0 < FB_Y0) y0 = FB_Y0;
+    if (y0 + ch > FB_Y0 + FB_H) y0 = FB_Y0 + FB_H - ch;
+    /* Verlaufsfarbe: das Register, das der Copper am haeufigsten von Zeile zu Zeile aendert */
+    int grad = 0, most = 7;
+    for (int i = 0; i < 32; i++) {
+        int n = 0;
+        for (int y = top + 1; y < bottom; y++) n += lines[y].pal[i] != lines[y - 1].pal[i];
+        if (n > most) most = n, grad = i;
+    }
+    if (rm_wide) track(ptop, pbottom, hs, he);
+
+    for (int y = 0; y < ch; y++) {
+        const Line *l = &lines[y0 + y];
+        int pf = playfield(l) && world.valid;
+        for (int x = 0; x < cw; x++) {
+            int px = x0 + x, fx = (px - FB_X0) * 2;
+            u32 c = fx >= 0 && fx < FB_W ? framebuffer[y0 + y - FB_Y0][fx] : 0;
+            int inside = l->open && px >= l->hs && px < l->he;
+            is_bg[y][x] = inside && l->idx[px] == grad && !l->spr[px];
+            src_px[y][x] = 0;
+            if (inside) src_px[y][x] = l->spr[px] || l->idx[px] == grad ? 0 : l->src[px];
+            else if (pf && (px < l->hs || px >= l->he)) {
+                int v = world_pixel(world.x + px - hs, world.y + y0 + y - ptop);
+                c = v < 0 ? 0 : l->pal[v];
+                is_bg[y][x] = v == grad;
+                if (pack && v >= 0 && v != grad) src_px[y][x] = world_source(world.x + px - hs, world.y + y0 + y - ptop);
+            }
+            base[y][x] = c;
+        }
+    }
+    /* beobachtete Grafiken fuer Pakete sammeln */
+    for (int y = 0; y < ch; y++) for (int x = 0; x < cw; x++) {
+        u32 s = src_px[y][x];
+        if (!s) continue;
+        Asset *a = &assets[s >> POS_BITS];
+        const Line *l = &lines[y0 + y];
+        int P = l->inter ? l->planes : 1, pos = s & ((1 << POS_BITS) - 1), ax = pos % a->w, ay = pos / a->w / P;
+        if (dumping && a->h / P > 0) {
+            if (!a->seen) { a->lines = a->h / P; a->seen = calloc((size_t)a->w * a->lines, 4); }
+            if (ay < a->lines && !a->seen[ay * a->w + ax]) a->seen[ay * a->w + ax] = 0xFF000000 | base[y][x];
+        }
+        src_px[y][x] = a->pack >= 0 && ax < (int)pack[a->pack].w && ay < (int)pack[a->pack].h ? (u32)(a->pack + 1) << POS_BITS | (ay * pack[a->pack].w + ax) : 0;
+    }
+    if (rm_smooth && (S == 2 || S == 4)) {
+        static u32 flat[456 * 290], two[456 * 290 * 4];
+        for (int y = 0; y < ch; y++) memcpy(flat + y * cw, base[y], cw * 4);
+        scale2x(flat, cw, ch, S == 2 ? rm_out : two);
+        if (S == 4) scale2x(two, cw * 2, ch * 2, rm_out);
+    } else for (int y = 0; y < ch; y++) {
+        u32 *row = rm_out + (size_t)y * S * rm_w, *o = row;
+        for (int x = 0; x < cw; x++) for (int i = 0; i < S; i++) *o++ = base[y][x];
+        for (int j = 1; j < S; j++) memcpy(row + (size_t)j * rm_w, row, rm_w * 4);
+    }
+    if (rm_sky) sky(ch);
+    if (pack) for (int y = 0; y < ch; y++) for (int x = 0; x < cw; x++) if (src_px[y][x]) {
+        const PackItem *p = &pack[(src_px[y][x] >> POS_BITS) - 1];
+        int pos = src_px[y][x] & ((1 << POS_BITS) - 1), ax = pos % p->w, ay = pos / p->w;
+        const u8 *ref = p->ref + pos * 3;
+        u32 cur = base[y][x];
+        if (cur == ((u32)ref[0] << 16 | ref[1] << 8 | ref[2])) {
+            const u8 *h = p->hd + ((size_t)ay * S * p->w * S + ax * S) * 4;
+            u32 *o = rm_out + (size_t)y * S * rm_w + x * S;
+            for (int j = 0; j < S; j++, h += p->w * S * 4, o += rm_w)
+                for (int i = 0; i < S; i++) if (h[i * 4 + 3] >= 128) o[i] = h[i * 4] << 16 | h[i * 4 + 1] << 8 | h[i * 4 + 2];
+            continue;
+        }
+        for (int j = 0; j < S; j++) for (int i = 0; i < S; i++) {
+            const u8 *h = p->hd + ((size_t)(ay * S + j) * p->w * S + ax * S + i) * 4;
+            if (h[3] < 128) continue;
+            rm_out[(y * S + j) * rm_w + x * S + i] = mod(h[0], cur >> 16 & 255, ref[0]) << 16 | mod(h[1], cur >> 8 & 255, ref[1]) << 8 | mod(h[2], cur & 255, ref[2]);
+        }
+    }
+    for (int y = 0; y < LINES; y++) { lines[y].planes = 0; lines[y].plane0 = 0; memset(lines[y].src, 0, sizeof lines[y].src); }
+}

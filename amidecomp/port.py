@@ -12,7 +12,7 @@ from . import m68k2c, recomp
 
 RUNTIME = Path(__file__).parent / "runtime"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "amidecomp"
-SOURCES = ["cpu.c", "recomp.c", "amiga.c", "hle.c", "main.c", "window.c"]
+SOURCES = ["cpu.c", "recomp.c", "amiga.c", "hle.c", "main.c", "window.c", "remaster.c"]
 
 
 class PortError(Exception):

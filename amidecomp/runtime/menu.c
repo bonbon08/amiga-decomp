@@ -1,0 +1,297 @@
+/* Einstellungsmenue (F12): Bild, Ton, Steuerung */
+#include <stdio.h>
+#include <string.h>
+#include "ui.h"
+#include "font.h"
+
+int menu_open, audio_ok;
+static SDL_Texture *font;
+enum { PAGE_MAIN, PAGE_KEYS, PAGE_PAD };
+static int page, sel, slot, capture, nav_old, wait_release;
+static u32 nav_next, capture_end;
+static float row_y[40], row_h, box_x, box_w, slot_x[2];
+static char note[160];
+static int gx, gy;                           /* letzte Lage des Mauszeigers auf dem Bildschirm */
+
+/* -- Schrift ----------------------------------------------------------- */
+void ui_init(SDL_Renderer *r) {
+    static u32 px[FONT_N * FONT_H][FONT_W];
+    for (int i = 0; i < FONT_N * FONT_H * FONT_W; i++) px[0][i] = (u32)((font_bits[i / 2] >> (i & 1 ? 0 : 4) & 15) * 17) << 24 | 0xFFFFFF;
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+    font = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, FONT_W, FONT_N * FONT_H);
+    SDL_UpdateTexture(font, 0, px, FONT_W * 4);
+    SDL_SetTextureBlendMode(font, SDL_BLENDMODE_BLEND);
+}
+static int glyph(const char **s) {
+    const u8 *p = (const u8 *)*s;
+    int c = *p++;
+    if (c >= 0xE0 && p[0] && p[1]) { c = (c & 15) << 12 | (p[0] & 63) << 6 | (p[1] & 63); p += 2; }
+    else if (c >= 0xC0 && p[0]) { c = (c & 31) << 6 | (p[0] & 63); p++; }
+    *s = (const char *)p;
+    for (int i = 0; i < FONT_N; i++) if (font_chars[i] == c) return i;
+    return '?' - 32;
+}
+int ui_columns(const char *s) { int n = 0; while (*s) glyph(&s), n++; return n; }
+void ui_text(SDL_Renderer *r, float x, float y, float k, u32 color, const char *s) {
+    SDL_SetTextureColorMod(font, color >> 16, color >> 8, color);
+    for (; *s; x += FONT_W * k) {
+        SDL_Rect a = {0, glyph(&s) * FONT_H, FONT_W, FONT_H};
+        SDL_FRect b = {x, y, FONT_W * k, FONT_H * k};
+        SDL_RenderCopyF(r, font, &a, &b);
+    }
+}
+static void fill(SDL_Renderer *r, float x, float y, float w, float h, u32 argb) {
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(r, argb >> 16, argb >> 8, argb, argb >> 24);
+    SDL_FRect f = {x, y, w, h};
+    SDL_RenderFillRectF(r, &f);
+}
+void ui_banner(SDL_Renderer *r, const char *s) {
+    int w, h;
+    SDL_GetRendererOutputSize(r, &w, &h);
+    float k = h / 28.0f / FONT_H, tw = ui_columns(s) * FONT_W * k;
+    if (tw > w * 0.96f) k *= w * 0.96f / tw, tw = w * 0.96f;
+    fill(r, 0, h - FONT_H * k * 1.5f, w, FONT_H * k * 1.5f, 0xD0101018);
+    ui_text(r, (w - tw) / 2, h - FONT_H * k * 1.25f, k, 0xFFFFFF, s);
+}
+
+/* -- Inhalt ------------------------------------------------------------ */
+enum { M_RESUME, M_H1, M_FULL, M_ASPECT, M_INTEGER, M_WIDE, M_HD, M_SMOOTH, M_SKY, M_H2, M_VOLUME, M_AUDIO, M_TONE,
+       M_H3, M_SOURCE, M_KEYS, M_PAD, M_PORT, M_H4, M_RESTART, M_QUIT, M_N };
+static const char *label[M_N] = {"Weiterspielen", "Bild", "Vollbild", "Seitenverhältnis", "Nur ganze Vielfache", "Breitbild (mehr Level)", "Auflösung",
+    "Kanten glätten", "Himmel glätten", "Ton", "Lautstärke", "Ausgabegerät", "Testton abspielen", "Steuerung", "Eingabegerät", "Tastatur belegen",
+    "Controller belegen", "Joystick-Anschluss", "Spiel", "Neu starten", "Beenden"};
+static int header(int i) { return page == PAGE_MAIN && (i == M_H1 || i == M_H2 || i == M_H3 || i == M_H4); }
+static int rows(void) { return page == PAGE_MAIN ? M_N : A_N + 2; }
+static void value(int i, char *o, int n) {
+    static const char *aspect[] = {"Original", "4:3", "16:10", "16:9", "21:9", "Fenster füllen"};
+    const char *yes = "An", *no = "Aus";
+    *o = 0;
+    switch (i) {
+    case M_FULL: snprintf(o, n, "%s", set.fullscreen ? yes : no); break;
+    case M_ASPECT: snprintf(o, n, "%s", aspect[set.aspect]); break;
+    case M_INTEGER: snprintf(o, n, "%s", set.integer ? yes : no); break;
+    case M_WIDE: snprintf(o, n, "%s", !rm_has_profile() ? "kein Profil" : rm_wide ? yes : no); break;
+    case M_HD: if (!rm_scale) snprintf(o, n, "Original"); else snprintf(o, n, rm_has_pack() ? "%dx (Grafikpaket)" : "%dx", rm_scale); break;
+    case M_SMOOTH: snprintf(o, n, "%s", rm_smooth ? yes : no); break;
+    case M_SKY: snprintf(o, n, "%s", rm_sky ? yes : no); break;
+    case M_VOLUME: snprintf(o, n, "%d %%", set.volume); break;
+    case M_AUDIO: snprintf(o, n, "%s%s", *set.audio ? set.audio : "Standard", audio_ok ? "" : " (Fehler!)"); break;
+    case M_SOURCE: {
+        int there = 0;
+        for (int k = 0; k < n_pads; k++) there |= !strcmp(pads[k].map->guid, set.guid);
+        if (set.source == SRC_ALL) snprintf(o, n, n_pads ? "Tastatur + Controller" : "Tastatur");
+        else if (set.source == SRC_KEYBOARD) snprintf(o, n, "Nur Tastatur");
+        else snprintf(o, n, "%s%s", set.pad_name, there ? "" : " (fehlt)");
+        break; }
+    case M_PAD: snprintf(o, n, "%s", pad_current() ? pad_current()->name : "keiner angeschlossen"); break;
+    case M_PORT: snprintf(o, n, "%s", set.port1 ? "1 (Maus)" : "2 (üblich)"); break;
+    }
+}
+static void step_source(int d) {
+    int guids[8], n = 0, cur = set.source;
+    for (int k = 0; k < n_pads; k++) {
+        int seen = 0;
+        for (int i = 0; i < n; i++) seen |= !strcmp(pads[guids[i]].map->guid, pads[k].map->guid);
+        if (!seen) guids[n++] = k;
+    }
+    if (set.source == SRC_PAD) { cur = 0; for (int i = 0; i < n; i++) if (!strcmp(pads[guids[i]].map->guid, set.guid)) cur = 2 + i; }
+    cur = (cur + d + 2 + n) % (2 + n);
+    set.source = cur < 2 ? cur : SRC_PAD;
+    if (cur >= 2) { snprintf(set.guid, sizeof set.guid, "%s", pads[guids[cur - 2]].map->guid); snprintf(set.pad_name, sizeof set.pad_name, "%s", pads[guids[cur - 2]].name); }
+}
+static void step_audio(int d) {
+    int n = SDL_GetNumAudioDevices(0), cur = 0;
+    for (int i = 0; i < n; i++) if (!strcmp(SDL_GetAudioDeviceName(i, 0), set.audio)) cur = i + 1;
+    cur = (cur + d + n + 1) % (n + 1);
+    snprintf(set.audio, sizeof set.audio, "%s", cur ? SDL_GetAudioDeviceName(cur - 1, 0) : "");
+}
+static int change(int i, int d) {
+    int wide = rm_wide, sky = rm_sky, smooth = rm_smooth, scale = rm_scale;
+    switch (i) {
+    case M_FULL: set.fullscreen ^= 1; return DO_WINDOW;
+    case M_ASPECT: set.aspect = (set.aspect + d + ASPECT_N) % ASPECT_N; return DO_NOTHING;
+    case M_INTEGER: set.integer ^= 1; return DO_NOTHING;
+    case M_VOLUME: set.volume += d * 10; set.volume = set.volume < 0 ? 0 : set.volume > 100 ? 100 : set.volume; return DO_TONE;
+    case M_AUDIO: step_audio(d); return DO_AUDIO;
+    case M_SOURCE: step_source(d); return DO_NOTHING;
+    case M_PORT: set.port1 ^= 1; return DO_NOTHING;
+    case M_WIDE:
+        if (!rm_has_profile()) { snprintf(note, sizeof note, "Breitbild braucht ein Profil für das Spiel (--profile)."); return DO_NOTHING; }
+        wide ^= 1; break;
+    case M_SKY: sky ^= 1; break;
+    case M_SMOOTH: smooth ^= 1; if (smooth && scale != 2 && scale != 4) scale = 4; break;
+    case M_HD: {
+        static const int steps[4] = {0, 1, 2, 4};
+        int k = scale >= 4 ? 3 : scale >= 2 ? 2 : scale;
+        if (rm_has_pack()) { snprintf(note, sizeof note, "Das Grafikpaket legt die Auflösung fest."); return DO_NOTHING; }
+        scale = steps[(k + d + 4) % 4];
+        if (!scale) wide = sky = smooth = 0;
+        if (scale == 1) smooth = 0;
+        break; }
+    default: return DO_NOTHING;
+    }
+    if (rm_has_pack() && scale != rm_scale) { snprintf(note, sizeof note, "Mit diesem Grafikpaket nicht möglich."); return DO_NOTHING; }
+    rm_set(scale, wide, sky, smooth);
+    set.wide = rm_wide; set.sky = rm_sky; set.smooth = rm_smooth; set.scale = rm_scale;
+    return DO_STEP;
+}
+static void open_page(int p) { page = p; sel = 0; slot = 0; capture = 0; }
+void menu_show(void) { menu_open = 1; open_page(PAGE_MAIN); *note = 0; nav_old = ~0; wait_release = 0; SDL_GetGlobalMouseState(&gx, &gy); }
+static int back(void) {
+    settings_save();
+    if (page == PAGE_MAIN) return DO_CLOSE;
+    int p = page;
+    open_page(PAGE_MAIN);
+    sel = p == PAGE_KEYS ? M_KEYS : M_PAD;
+    return DO_NOTHING;
+}
+static Bind (*table(void))[2] { return page == PAGE_KEYS ? set.key : pad_current() ? pad_current()->map->b : 0; }
+static int enter(void) {
+    if (page != PAGE_MAIN) {
+        if (sel == A_N) {
+            if (page == PAGE_KEYS) keys_default(); else if (pad_current()) pad_default(pad_current()->map);
+            snprintf(note, sizeof note, "Standardbelegung wiederhergestellt.");
+        } else if (sel == A_N + 1) return back();
+        else if (table()) { capture = 1; wait_release = 1; capture_end = SDL_GetTicks() + 8000; }
+        return DO_NOTHING;
+    }
+    switch (sel) {
+    case M_RESUME: return back();
+    case M_KEYS: open_page(PAGE_KEYS); return DO_NOTHING;
+    case M_PAD: if (pad_current()) open_page(PAGE_PAD); else snprintf(note, sizeof note, "Kein Controller gefunden. Einstecken genügt, kein Neustart nötig."); return DO_NOTHING;
+    case M_TONE: return DO_TONE;
+    case M_RESTART: settings_save(); return DO_RESTART;
+    case M_QUIT: settings_save(); return DO_QUIT;
+    }
+    return change(sel, 1);
+}
+static int nav(int v) {
+    *note = 0;
+    if (v & 3) { int d = v & 1 ? -1 : 1, n = rows(); do sel = (sel + d + n) % n; while (header(sel)); }
+    if (v & 12) { if (page == PAGE_MAIN) return change(sel, v & 4 ? -1 : 1); slot ^= 1; }
+    if (v & 16) return enter();
+    if (v & 32) return back();
+    return DO_NOTHING;
+}
+static int hit(int x, int y) {
+    if (x < box_x || x > box_x + box_w) return -1;
+    for (int i = 0; i < rows(); i++) if (y >= row_y[i] && y < row_y[i] + row_h && !header(i)) return i;
+    return -1;
+}
+int menu_event(const SDL_Event *e) {
+    if (e->type == SDL_KEYDOWN) {
+        SDL_Scancode s = e->key.keysym.scancode;
+        if (capture) {
+            if (e->key.repeat) return DO_NOTHING;
+            if (s == SDL_SCANCODE_F12 || (s == SDL_SCANCODE_ESCAPE && (page == PAGE_PAD || sel != A_ESC))) { capture = 0; return DO_NOTHING; }
+            if (page != PAGE_KEYS) return DO_NOTHING;
+            if (s == SDL_SCANCODE_F11) { snprintf(note, sizeof note, "F11 und F12 sind fest vergeben."); capture = 0; return DO_NOTHING; }
+            bind_set(set.key, sel, slot, (Bind){B_KEY, s});
+            capture = 0;
+            return DO_NOTHING;
+        }
+        switch (s) {
+        case SDL_SCANCODE_UP: return nav(1);
+        case SDL_SCANCODE_DOWN: return nav(2);
+        case SDL_SCANCODE_LEFT: return nav(4);
+        case SDL_SCANCODE_RIGHT: return nav(8);
+        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: return e->key.repeat ? DO_NOTHING : nav(16);
+        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: return e->key.repeat ? DO_NOTHING : nav(32);
+        case SDL_SCANCODE_DELETE: if (page != PAGE_MAIN && sel < A_N && table()) table()[sel][slot] = (Bind){0}; return DO_NOTHING;
+        case SDL_SCANCODE_F12: settings_save(); return DO_CLOSE;
+        default: return DO_NOTHING;
+        }
+    }
+    if (capture) return DO_NOTHING;
+    if (e->type == SDL_MOUSEMOTION || (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_LEFT)) {
+        /* nur echte Bewegung zaehlt, nicht ein Fenster, das unter dem Zeiger waechst */
+        int ox = gx, oy = gy;
+        SDL_GetGlobalMouseState(&gx, &gy);
+        if (e->type == SDL_MOUSEMOTION && gx == ox && gy == oy) return DO_NOTHING;
+        int x = e->type == SDL_MOUSEMOTION ? e->motion.x : e->button.x, y = e->type == SDL_MOUSEMOTION ? e->motion.y : e->button.y, i = hit(x, y);
+        if (i < 0) return DO_NOTHING;
+        sel = i;
+        if (page != PAGE_MAIN) slot = x >= slot_x[1];
+        if (e->type == SDL_MOUSEBUTTONDOWN) return nav(16);
+    }
+    return DO_NOTHING;
+}
+/* einmal je Bild: Controller im Menue und beim Belegen */
+int menu_tick(void) {
+    Pad *p = pad_current();
+    if (page == PAGE_PAD && !p) { open_page(PAGE_MAIN); snprintf(note, sizeof note, "Controller wurde getrennt."); }
+    if (capture) {
+        Bind b;
+        if (SDL_GetTicks() > capture_end) capture = 0;
+        if (page == PAGE_PAD && p) {
+            int hitb = pad_capture(p, &b);
+            if (wait_release) { if (!hitb) wait_release = 0; }
+            else if (hitb) { bind_set(p->map->b, sel, slot, b); capture = 0; }
+        }
+        nav_old = ~0;
+        return DO_NOTHING;
+    }
+    int v = pad_nav(), fresh = v & ~nav_old;
+    u32 t = SDL_GetTicks();
+    if (nav_old == ~0) { if (v) return DO_NOTHING; nav_old = 0; return DO_NOTHING; }   /* erst loslassen */
+    if (fresh & 15) nav_next = t + 400;
+    else if (v & 15 && t > nav_next) fresh |= v & 15, nav_next = t + 120;
+    nav_old = v;
+    if (fresh & 64) { settings_save(); return DO_CLOSE; }
+    return fresh ? nav(fresh) : DO_NOTHING;
+}
+static void clip(char *s, int cols) {        /* auf Spalten kuerzen, ohne Umlaute zu zerschneiden */
+    const char *p = s;
+    for (int n = 0; *p; n++) { const char *q = p; glyph(&p); if (n == cols - 1 && *p) { strcpy((char *)q, "."); return; } }
+}
+void menu_draw(SDL_Renderer *r) {
+    int w, h, n = rows();
+    char v[160];
+    SDL_GetRendererOutputSize(r, &w, &h);
+    float k = h / (n + 5.5f) / (FONT_H * 1.12f);
+    if (k > w / (64.0f * FONT_W)) k = w / (64.0f * FONT_W);
+    if (k > h / 24.0f / FONT_H) k = h / 24.0f / FONT_H;
+    float cw = FONT_W * k;
+    row_h = FONT_H * 1.12f * k; box_w = 60 * cw; box_x = (w - box_w) / 2;
+    float bh = (n + 4.4f) * row_h, y = (h - bh) / 2, x = box_x + 2 * cw;
+    fill(r, 0, 0, w, h, 0x90000000);
+    fill(r, box_x, y, box_w, bh, 0xF0141A28);
+    fill(r, box_x, y, box_w, row_h * 0.12f, 0xFFE0A030);
+    y += row_h * 0.6f;
+    ui_text(r, x, y, k, 0xE0A030, page == PAGE_MAIN ? "Einstellungen" : page == PAGE_KEYS ? "Tastatur belegen" : "Controller belegen");
+    if (page == PAGE_PAD && pad_current()) { snprintf(v, sizeof v, "%s", pad_current()->name); clip(v, 34); ui_text(r, box_x + box_w - (ui_columns(v) + 2) * cw, y, k, 0x8090A8, v); }
+    y += row_h * 1.4f;
+    slot_x[0] = box_x + 23 * cw; slot_x[1] = box_x + 41 * cw;
+    for (int i = 0; i < n; i++, y += row_h) {
+        row_y[i] = y;
+        if (header(i)) { ui_text(r, x, y, k, 0x6FA8DC, label[i]); continue; }
+        int on = i == sel;
+        if (on) fill(r, box_x + cw, y, box_w - 2 * cw, row_h, 0xFF2C4A78);
+        u32 c = on ? 0xFFFFFF : 0xC8D0DC;
+        if (page == PAGE_MAIN) {
+            ui_text(r, x + (i == M_RESUME ? 0 : 2 * cw), y, k, c, label[i]);
+            value(i, v, sizeof v - 8);
+            clip(v, 26);
+            int arrows = on && *v && i != M_PAD;
+            if (arrows) ui_text(r, box_x + 28 * cw, y, k, 0xE0A030, "‹");
+            ui_text(r, box_x + 30 * cw, y, k, c, v);
+            if (arrows) ui_text(r, box_x + (31 + ui_columns(v)) * cw, y, k, 0xE0A030, "›");
+        } else if (i >= A_N) ui_text(r, x, y, k, c, i == A_N ? "Auf Standard zurücksetzen" : "Zurück");
+        else {
+            ui_text(r, x, y, k, c, action_name[i]);
+            for (int s = 0; s < 2 && table(); s++) {
+                int act = on && s == slot;
+                if (act) fill(r, slot_x[s] - cw * 0.5f, y, 17 * cw, row_h, capture ? 0xFFB05020 : 0xFF4A78B8);
+                bind_name(&table()[i][s], pad_current(), v, sizeof v);
+                clip(v, 16);
+                ui_text(r, slot_x[s], y, k, c, act && capture ? (page == PAGE_KEYS ? "Taste drücken" : "Knopf drücken") : v);
+            }
+        }
+    }
+    const char *help = capture ? (page == PAGE_KEYS ? "Gewünschte Taste drücken · F12 bricht ab" : "Knopf drücken oder Stick bewegen · Esc bricht ab")
+        : page == PAGE_MAIN ? "Pfeile: wählen und ändern · Enter · F12: zurück ins Spiel" : "Enter: neu belegen · Entf: leeren · Esc: zurück";
+    const char *line = *note ? note : help;
+    float fit = 56.0f / ui_columns(line);
+    ui_text(r, x, y + row_h * 0.6f, fit < 1 ? k * fit : k, *note ? 0xFFC060 : 0x8090A8, line);
+}

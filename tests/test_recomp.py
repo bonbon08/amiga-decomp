@@ -357,3 +357,33 @@ def test_pack_roundtrip(tmp_path):
         pack.build(tmp_path / "orig", tmp_path / "hd", tmp_path / "p.bin")
     with pytest.raises(pack.PackError):
         pack.read_dump(b"AMDP" + (1).to_bytes(4, "little") + b"kurz")
+
+
+def test_settings_roundtrip(tmp_path):
+    """Belegungen ueberleben Speichern und Laden, und keine Taste liegt doppelt."""
+    if not shutil.which("sdl2-config"):
+        pytest.skip("SDL2 fehlt")
+    prog = tmp_path / "t.c"
+    prog.write_text('''#include <assert.h>
+#include "ui.h"
+u8 joy[2]; void key_event(int c, int d) {}
+int main(int n, char **v) {
+    settings_load();
+    if (n == 1) {
+        assert(set.volume == 100 && set.key[A_FIRE][0].id == SDL_SCANCODE_LCTRL);
+        bind_set(set.key, A_FIRE, 0, (Bind){B_KEY, SDL_SCANCODE_UP});
+        set.volume = 30; set.aspect = ASPECT_16_10; snprintf(set.audio, sizeof set.audio, "Mein Geraet 2");
+        settings_save();
+    } else {
+        assert(set.volume == 30 && set.aspect == ASPECT_16_10 && !strcmp(set.audio, "Mein Geraet 2"));
+        assert(set.key[A_FIRE][0].id == SDL_SCANCODE_UP && set.key[A_UP][0].kind == B_NONE);
+        keys_default();
+        assert(set.key[A_UP][0].id == SDL_SCANCODE_UP);
+    }
+    return 0;
+}''')
+    flags = subprocess.run(["sdl2-config", "--cflags", "--libs"], capture_output=True, text=True, check=True).stdout.split()
+    subprocess.run(["gcc", "-w", f"-I{RT}", "-include", "stdio.h", "-include", "string.h", str(prog), str(RT / "input.c"), "-o", str(tmp_path / "t"), *flags], check=True)
+    env = {**os.environ, "XDG_CONFIG_HOME": str(tmp_path / "cfg")}
+    for args in ([], ["2"]):
+        subprocess.run([str(tmp_path / "t"), *args], check=True, env=env)

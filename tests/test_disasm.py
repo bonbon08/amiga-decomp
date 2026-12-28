@@ -119,3 +119,11 @@ def test_small_data_base_from_startup():
     p, a = run("49f9 00000000 6106 49fa 0000 4e75 202c 0004 4e75", data=bytes(4) + b"hallo\0", relocs=[(2, 1)])
     assert a.a4 == p.segments[1].base
     assert a.comments[p.entries[0] + 14] == '"hallo"'
+
+
+def test_branch_table_and_zero_fill():
+    # rts; zwei bra.w-Eintraege (nicht direkt erreichbar); Ziele: nop, rts / Leerraum
+    p, a = run("4e75 0000 6000 0006 6000 0008 4e71 4e75 0000 0000 0000 0000")
+    b = p.entries[0]
+    assert {b + 4, b + 12, b + 14} <= set(a.insns)
+    assert not any(x >= b + 16 for x in a.insns) and b + 8 not in a.insns

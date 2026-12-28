@@ -74,8 +74,8 @@ def ea_size(mode: int, reg: int, size: int) -> int:
 
 def decode(prog: Program, addr: int) -> Insn | None:
     raw = prog.read(addr, 10)
-    if addr & 1 or len(raw) < 2:
-        return None
+    if addr & 1 or len(raw) < 2 or raw[:4] == bytes(4):
+        return None  # 0000 0000 waere ori.b #0,d0, ist praktisch immer Leerraum
     c = next(_md.disasm(raw, addr, 1), None)
     if c is None or c.mnemonic == "dc.w" or c.size > len(raw):
         return None
@@ -298,7 +298,9 @@ class Analyzer:
             self._flow(entries)
             for g in self._candidates():
                 # nicht in schon erkannte Befehle hineinspringen
-                if g not in self.covered and self.plausible(g, True):
+                i = self.insn(g)
+                body = i.target if i and i.op == 0x6000 else g
+                if g not in self.covered and self.plausible(body, True):
                     entries.append(g)
                     a.guessed.add(g)
                     self._flow_more(g)
@@ -424,6 +426,9 @@ class Analyzer:
                 w = s.data[off] << 8 | s.data[off + 1]
                 if s.base + off in self.covered:
                     continue
+                # Einzelne bra.w ausserhalb von Code: Sprungtabelle eines Moduls
+                if w == 0x6000 and self.in_code(s.base + off + 2 + s16(p.u16(s.base + off + 2))):
+                    out.append(s.base + off)
                 if w & 0xFFF8 == 0x4E50 or w in (0x48E7, 0x2F0E, 0x2F0A, 0x2F0B, 0x2F02, 0x2F07):
                     prev = {int.from_bytes(s.data[off - k:off - k + 2], "big") for k in (2, 4) if off >= k}
                     if prev & RTS or s.base + off - 2 in self.covered:

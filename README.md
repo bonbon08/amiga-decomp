@@ -33,6 +33,25 @@ LZHUF-gepackte PIK-Format von Space 1889, dazu ILBMs mitten in anderen Daten.
 Rohe Bitplanes haben keinen Kopf: Position, Breite und Farbtiefe findet man mit
 `view`, der Viewer zeigt dann den passenden `planes`-Befehl an.
 
+### Entpacker
+
+```sh
+amidecomp unpack disk.adf -o out    # PowerPacker (PP20) und Imploder (IMP!)
+```
+
+`gfx`, `disasm` und `decompile` entpacken solche Dateien automatisch. Selbst
+entpackende Programme (Entpacker im Programm eingebaut) werden nicht unterstützt.
+
+Spieleigene Packer lassen sich mit `amidecomp.emu` lösen: Es führt die originale
+Entpackroutine in einem 68000-Emulator aus (`pip install -e '.[emu]'`). Darauf
+baut die Unterstützung für Turrican II auf: `extract` liest dort die Dateitabelle
+und entpackt Level und Musik. `MAIN` ist der Hauptcode:
+
+```sh
+amidecomp extract turrican2.adf -o t2
+amidecomp disasm --raw t2/files/MAIN --base 0xc0 -o t2/asm
+```
+
 ### Disassembler
 
 Er folgt dem Kontrollfluss ab dem Programmstart, den Symbolen, den
@@ -43,7 +62,7 @@ als Daten stehen. Hardware-Register und OS-Aufrufe stehen als Kommentar dahinter
 - `... ?`: die Library ist aus einem Strukturfeld geraten
 - `LVO -306 (Library unbekannt)`: nicht bestimmbar
 
-Gepackte Programme werden erkannt, aber nicht entpackt. Overlays werden nicht
+Selbst entpackende Programme werden erkannt, aber nicht entpackt. Overlays werden nicht
 analysiert. Die Ausgabe ist zum Lesen gedacht und nicht auf Reassemblierung
 geprüft. `lvo.json` ist aus den FD-Dateien von
 [amitools](https://github.com/cnvogelg/amitools) erzeugt.
@@ -67,6 +86,7 @@ ergeben schwer lesbares C.
 - [x] 2. Grafik: IFF/ILBM und rohe Bitplanes nach PNG
 - [x] 3. Hunk-Loader und Disassembler
 - [x] 4. Pseudo-C über Ghidra
+- [x] 5. Entpacker: PowerPacker, Imploder, Turrican II
 
 Nicht unterstützt: Long-Filename-Disketten (DOS\6, DOS\7) und Extended ADF.
 
@@ -78,3 +98,9 @@ Nicht unterstützt: Long-Filename-Disketten (DOS\6, DOS\7) und Extended ADF.
 
 Die Tests erzeugen eigene Mini-Disketten. Echte Disk-Images sind
 urheberrechtlich geschützt und gehören nicht ins Repo.
+
+## Quellen
+
+Der Aufbau von PowerPacker- und Imploder-Dateien ist im Quelltext von
+[ancient](https://github.com/temisu/ancient) (Teemu Suutari, BSD-2-Clause)
+dokumentiert, die Entpacker hier sind danach in Python geschrieben.

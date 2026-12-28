@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import decompile, disasm, gfx, hunk, viewer
+from . import decompile, disasm, emu, gfx, hunk, turrican2, unpack, viewer
 from .adf import FS_NAMES, Adf, AdfError, safe_relpath
 
 
@@ -45,6 +45,13 @@ def cmd_extract(a) -> int:
     if adf.has_filesystem:
         done = adf.extract(out / "files")
         print(f"{len(done)} Dateien nach {out / 'files'} extrahiert")
+    elif turrican2.detect(adf.data):
+        (out / "files").mkdir(exist_ok=True)
+        print("Turrican-II-Disk erkannt")
+        for f in turrican2.extract(adf.data):
+            if f.data:
+                (out / "files" / f.name).write_bytes(f.data)
+            print(f"{f.name}: {f.size} -> {len(f.data)} Bytes, {f.status}")
     else:
         (out / "disk.bin").write_bytes(adf.data)
         print(f"Kein Dateisystem: Rohdaten nach {out / 'disk.bin'} geschrieben")
@@ -52,6 +59,16 @@ def cmd_extract(a) -> int:
 
 
 def iter_inputs(path: Path):
+    """Wie iter_raw, PowerPacker- und Imploder-Dateien werden dabei entpackt."""
+    for name, data in iter_raw(path):
+        try:
+            data = unpack.unpack(data)[0]
+        except unpack.UnpackError as e:
+            print(f"Warnung: {name}: {e}", file=sys.stderr)
+        yield name, data
+
+
+def iter_raw(path: Path):
     """(relativer Name, Daten) aus einem ADF, einem Ordner oder einer Einzeldatei."""
     if path.is_dir():
         for p in sorted(path.rglob("*")):
@@ -72,6 +89,27 @@ def iter_inputs(path: Path):
             yield path.stem, adf.data
         return
     yield path.name, path.read_bytes()
+
+
+def cmd_unpack(a) -> int:
+    out = Path(a.out)
+    count = failed = 0
+    for name, data in iter_raw(Path(a.input)):
+        if not unpack.detect(data):
+            continue
+        try:
+            result, packers = unpack.unpack(data)
+        except unpack.UnpackError as e:
+            print(f"{name}: {e}", file=sys.stderr)
+            failed += 1
+            continue
+        target = out / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(result)
+        count += 1
+        print(f"{target}: {'+'.join(packers)}, {len(data)} -> {len(result)} Bytes")
+    print(f"{count} Dateien entpackt" + (f", {failed} fehlgeschlagen" if failed else ""))
+    return int(failed > 0)
 
 
 def cmd_gfx(a) -> int:
@@ -218,6 +256,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("-o", "--out", default="out/gfx")
     s.set_defaults(func=cmd_gfx)
 
+    s = sub.add_parser("unpack", help="PowerPacker- und Imploder-Dateien entpacken")
+    s.add_argument("input", help="ADF, Ordner oder Einzeldatei")
+    s.add_argument("-o", "--out", default="out/unpacked")
+    s.set_defaults(func=cmd_unpack)
+
     num = lambda v: int(v, 0)
     s = sub.add_parser("planes", help="rohe Bitplanes nach PNG wandeln")
     s.add_argument("input")
@@ -258,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
     try:
         return a.func(a)
-    except (AdfError, gfx.GfxError, hunk.HunkError, decompile.GhidraError, OSError) as e:
+    except (AdfError, gfx.GfxError, hunk.HunkError, decompile.GhidraError, emu.EmuError, OSError) as e:
         print(f"Fehler: {e}", file=sys.stderr)
         return 1
     except BrokenPipeError:

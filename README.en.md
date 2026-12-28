@@ -146,6 +146,7 @@ compensates for that:
 | Line | Meaning |
 |---|---|
 | `objects`, `shots`, `fine`, `frame` | object list, shots, fine scroll, frame change: enemies and shots are redrawn in the side strips |
+| `bullets`, `shake`, `ring` | enemy bullets; screen shake; ring buffer (for animated tiles) |
 | `drawn ADDRESS LEFT` | flag showing whether the game is currently drawing characters (it does not on death and during fades), and the smallest x its drawing routine can handle; further left, the runtime draws |
 | `patch ADDRESS OLD NEW`, `code ADDRESS NEW` | change at a fixed address, only if all old bytes match |
 | `level FROM TO`, `find OLD NEW` | find and replace an instruction sequence in loaded level code once a level is running |

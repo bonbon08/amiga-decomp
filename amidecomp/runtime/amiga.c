@@ -1,4 +1,4 @@
-/* Amiga-Hardware (OCS, PAL): Zeitablauf, Copper, Bitplanes, Sprites, Blitter, Paula, CIA, Laufwerk.
+/* Amiga-Hardware (OCS oder AGA, PAL): Zeitablauf, Copper, Bitplanes, Sprites, Blitter, Paula, CIA, Laufwerk.
  * Kennt kein einzelnes Spiel. Genauigkeit: Rasterzeile fuer die CPU, 8 Pixel fuer den Copper. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,12 +19,13 @@ enum { DMACONR = 0x002, VPOSR = 0x004, DSKPTH = 0x020, DSKLEN = 0x024, BLTCON0 =
        BLTBDAT = 0x072, BLTADAT = 0x074, DSKSYNC = 0x07E, COP1LC = 0x080, COP2LC = 0x084, DIWSTRT = 0x08E,
        DIWSTOP = 0x090, DDFSTRT = 0x092, DDFSTOP = 0x094, DMACON = 0x096, INTENA = 0x09A, INTREQ = 0x09C,
        ADKCON = 0x09E, AUD0 = 0x0A0, BPL1PT = 0x0E0, BPLCON0 = 0x100, BPLCON1 = 0x102, BPLCON2 = 0x104,
-       BPL1MOD = 0x108, BPL2MOD = 0x10A, SPR0PT = 0x120, SPR0 = 0x140, COLOR = 0x180 };
+       BPL1MOD = 0x108, BPL2MOD = 0x10A, SPR0PT = 0x120, SPR0 = 0x140, COLOR = 0x180,
+       BPLCON3 = 0x106, BPLCON4 = 0x10C, DIWHIGH = 0x1E4, FMODE = 0x1FC };
 #define REG(r) custom[(r) >> 1]
 #define PTR(r) ((u32)REG(r) << 16 | REG((r) + 2))
 #define DMA(bit) ((REG(DMACON) & 0x200) && (REG(DMACON) >> (bit) & 1))
 static inline void set_ptr(int r, u32 v) { REG(r) = v >> 16 & 0x1F; REG(r + 2) = v & 0xFFFE; }
-static inline u16 chip16(u32 a) { a &= RAM_SIZE - 2; return ram[a] << 8 | ram[a + 1]; }
+static inline u16 chip16(u32 a) { a &= CHIP_SIZE - 2; return ram[a] << 8 | ram[a + 1]; }
 
 /* -- Zeit ------------------------------------------------------------- */
 static u64 slice_end;
@@ -257,7 +258,7 @@ static void disk_start(u16 v) {
         irq_raise(12);
     }
     for (int i = 0; i < words; i++) {
-        W16(dst & (RAM_SIZE - 2), track[p] << 8 | track[p + 1]);
+        W16(dst & (CHIP_SIZE - 2), track[p] << 8 | track[p + 1]);
         dst += 2;
         p = (p + 2) % track_len;
     }
@@ -266,7 +267,7 @@ static void disk_start(u16 v) {
 
 /* -- Blitter ---------------------------------------------------------- */
 static u64 blit_done;
-static inline void chipw(u32 a, u16 v) { W16(a & (RAM_SIZE - 2), v); }
+static inline void chipw(u32 a, u16 v) { W16(a & (CHIP_SIZE - 2), v); }
 static u16 minterm(u8 m, u16 a, u16 b, u16 c) {
     u16 r = 0;
     if (m & 0x80) r |= a & b & c;
@@ -313,10 +314,7 @@ static void blit_line(int len) {
     REG(BLTAPT + 2) = err;
     REG(DMACONR) = zero ? 0x2000 : 0;
 }
-static void blit(u16 size) {
-    int h = size >> 6, w = size & 63;
-    if (!h) h = 1024;
-    if (!w) w = 64;
+static void blit(int h, int w) {
     u16 c0 = REG(BLTCON0), c1 = REG(BLTCON1);
     int use = c0 >> 8 & 15, chans = __builtin_popcount(use);
     u64 cost = (u64)h * w * 4 * (c1 & 1 ? 2 : chans < 2 ? 1 : chans > 3 ? 2 : chans == 3 ? 2 : 1);
@@ -391,7 +389,7 @@ static u32 snd_pt[4], snd_len[4];
 void sound_dump(const char *dir) { snd_dir = dir; mkdir(dir, 0755); }
 static void sound_save(int n) {
     int per = REG(AUD0 + n * 16 + 6), i = 0;
-    u32 pt = snd_pt[n] & (RAM_SIZE - 2), len = snd_len[n] * 2;
+    u32 pt = snd_pt[n] & (CHIP_SIZE - 2), len = snd_len[n] * 2;
     snd_new[n] = 0;
     if (len < 64 || pt + len > RAM_SIZE || per < 113 || !(REG(AUD0 + n * 16 + 8) & 127)) return;
     u64 h = fnv(ram + pt, len, FNV);
@@ -476,11 +474,18 @@ int audio_take(i16 *out, int max) {
 }
 
 /* -- Bild ------------------------------------------------------------- */
-static u32 palette[64];
+static u32 palette[AGA ? 256 : 64];
+static int diw_high;                 /* DIWHIGH gilt, bis DIWSTRT/DIWSTOP neu geschrieben werden */
 static u8 pix[2 * 512 + 64];         /* Farbnummer je Hires-Pixel der Zeile */
 static u16 sprbuf[512];              /* je Lores-Pixel: Bits 0-3 Farbe, 4-7 Paar + 1 */
 static int drawn, fetched, diw_open;
-static struct { u16 pos, ctl, a, b; int armed, vstart, vstop, dma; } spr[8];
+#if AGA
+typedef u64 SprBits;                 /* Bilddaten linksbuendig, bis 64 Pixel */
+#else
+typedef u16 SprBits;
+#endif
+#define SPR_TOP ((int)sizeof(SprBits) * 8 - 1)
+static struct { u16 pos, ctl; SprBits a, b; int armed, vstart, vstop, dma; } spr[8];
 static u32 ham;
 
 static u32 rgb(u16 v) { return (v >> 8 & 15) * 0x110000 | (v >> 4 & 15) * 0x1100 | (v & 15) * 0x11; }
@@ -488,21 +493,31 @@ static u32 rgb(u16 v) { return (v >> 8 & 15) * 0x110000 | (v >> 4 & 15) * 0x1100
 static void fetch_line(void) {
     fetched = 1;
     u16 con = REG(BPLCON0);
-    int planes = con >> 12 & 7, hires = con >> 15;
-    if (planes > 6) planes = 6;
+    int planes = con >> 12 & 7, hires = con >> 15, fetch = 1;
+    if (AGA) {
+        static const u8 width[4] = {1, 2, 2, 4};
+        if (con & 16) planes = 8;
+        fetch = width[REG(FMODE) & 3];
+    } else if (planes > 6) planes = 6;
     if (!DMA(8) || !planes || !diw_open) return;
     int start = REG(DDFSTRT) & 0xFC, stop = REG(DDFSTOP) & 0xFC;
     if (start < 0x18) start = 0x18;
     if (stop > 0xD8) stop = 0xD8;
     if (stop < start) return;
-    int words = hires ? ((stop - start + 7) / 8 + 1) * 2 : (stop - start + 7) / 8 + 1;
+    int unit = hires ? (fetch == 4 ? 16 : 8) : 8 * fetch;       /* Takte je Abrufgruppe */
+    int words = AGA ? ((stop - start + unit - 1) / unit + 1) * unit / 8 * (hires ? 2 : 1) : hires ? ((stop - start + 7) / 8 + 1) * 2 : (stop - start + 7) / 8 + 1;
     int x0 = hires ? (start * 2 + 9) * 2 : (start * 2 + 17) * 2;
     if (rm_scale) rm_fetch(vpos, PTR(BPL1PT), x0 + (REG(BPLCON1) & 15) * 2, words, hires, planes,
                            planes > 1 && PTR(BPL1PT + 4) - PTR(BPL1PT) <= 128 && REG(BPL1MOD) >= (planes - 1) * words);
     for (int p = 0; p < planes; p++) {
         u32 pt = PTR(BPL1PT + p * 4);
         int delay = REG(BPLCON1) >> (p & 1 ? 4 : 0) & 15;
+        if (AGA) { delay |= (REG(BPLCON1) >> (p & 1 ? 14 : 10) & 3) << 4; delay &= 16 * fetch - 1; pt &= ~(u32)(fetch * 2 - 1); }
         int x = x0 + delay * 2;
+        if (AGA) {                   /* Ausgabe beginnt, sobald der Zeilenzaehler im Raster der Abrufbreite auf delay steht */
+            int raster = hires ? 8 * fetch : 16 * fetch, first = x0 / 2;
+            x = (first + ((129 + delay - first) & (raster - 1))) * 2;
+        }
         for (int w = 0; w < words; w++) {
             u16 d = chip16(pt);
             pt += 2;
@@ -517,15 +532,15 @@ static void fetch_line(void) {
 }
 static void sprite_draw(int n, int x) {
     int att = n & 1 ? spr[n].ctl >> 7 & 1 : spr[n + 1].ctl >> 7 & 1;
-    for (int i = 0; i < 16 && x + i < 512; i++) {
-        int c = (spr[n].a << i >> 15 & 1) | (spr[n].b << i >> 15 & 1) << 1;
+    for (int i = 0; i <= SPR_TOP && x + i < 512; i++) {
+        int c = (spr[n].a >> (SPR_TOP - i) & 1) | (spr[n].b >> (SPR_TOP - i) & 1) << 1;
         if (!c) continue;
         u16 *q = &sprbuf[x + i];
         int pair = n / 2 + 1, have = *q >> 4 & 15;   /* ohne das Bit fuer gekoppelte Sprites */
         if (att) {
             if (have && have < pair) continue;
             *q = (have == pair ? *q : pair << 4) | (n & 1 ? c << 2 : c) | 0x100;
-        } else if (!have || have > pair || (have == pair && !(n & 1))) *q = pair << 4 | c;
+        } else if (!have || have > pair || (have == pair && !(n & 1))) *q = pair << 4 | c | (AGA && n & 1 ? 0x200 : 0);
     }
 }
 /* zeichnet die Zeile bis Lores-Spalte x mit den jetzt gueltigen Registern */
@@ -540,7 +555,15 @@ static void draw_to(int x) {
     if (y >= 0 && y < FB_H) {
         u16 con = REG(BPLCON0), con2 = REG(BPLCON2);
         int hs = REG(DIWSTRT) & 0xFF, he = (REG(DIWSTOP) & 0xFF) | 0x100;
+        if (diw_high) { hs |= (REG(DIWHIGH) & 0x20) << 3; he = (he & 0xFF) | (REG(DIWHIGH) & 0x2000) >> 5; }
         int mode_ham = (con & 0x8800) == 0x800 && (con >> 12 & 7) >= 5, dual = con & 0x400;
+#if AGA
+        if (con & 0x810 && con & 0x800) mode_ham = 1;
+        int ham8 = mode_ham && con & 16, flip = REG(BPLCON4) >> 8, half = !(con & 0x8C10) && (con >> 12 & 7) == 6 && !(con2 & 0x200);
+        int even = (REG(BPLCON4) >> 4 & 15) * 16, odd = (REG(BPLCON4) & 15) * 16;
+        static const u8 shift[8] = {0, 2, 4, 8, 16, 32, 64, 128};
+        int second = shift[REG(BPLCON3) >> 10 & 7];
+#endif
         int pf1 = con2 & 7, pf2 = con2 >> 3 & 7;
         for (int px = drawn; px < x; px++) {
             int in = diw_open && px >= hs && px < he;
@@ -550,6 +573,25 @@ static void draw_to(int x) {
                 u8 v = in ? pix[px * 2 + h] : 0;
                 u32 col;
                 int prio = pf2, solid = v;
+#if AGA
+                if (ham8) {
+                    u32 d = v & 0xFC;
+                    if (!in) ham = palette[0];
+                    else if (!h) switch (v & 3) {
+                        case 0: ham = palette[(v >> 2) ^ flip]; break;
+                        case 1: ham = (ham & 0xFFFF03) | d; break;
+                        case 2: ham = (ham & 0x03FFFF) | d << 16; break;
+                        case 3: ham = (ham & 0xFF03FF) | d << 8; break;
+                    }
+                    col = ham;
+                } else if (dual) {
+                    int a = (v & 1) | (v >> 1 & 2) | (v >> 2 & 4) | (v >> 3 & 8), b = (v >> 1 & 1) | (v >> 2 & 2) | (v >> 3 & 4) | (v >> 4 & 8);
+                    if (con2 & 0x40 ? b : !a && b) col = palette[(second + b) ^ flip & 255];
+                    else { col = palette[a ^ flip]; prio = pf1; }
+                } else if (!mode_ham) {
+                    col = !in ? palette[0] : half ? palette[(v & 31) ^ flip] >> (v >> 5) & (v & 32 ? 0x7F7F7F : 0xFFFFFF) : palette[v ^ flip];
+                } else
+#endif
                 if (mode_ham) {
                     int d = (v & 15) * 0x11;
                     if (!in) ham = palette[0];
@@ -570,9 +612,14 @@ static void draw_to(int x) {
                     int pair = (s >> 4 & 15) - 1;
                     if (!solid || pair < prio) {
                         int c = s & 15;
+#if AGA
+                        col = palette[s & 0x100 ? odd + c : (s & 0x200 ? odd : even) + pair * 4 + (c & 3)];
+#else
                         col = palette[s & 0x100 ? 16 + c : 16 + pair * 4 + (c & 3)];
+#endif
                     }
                 }
+                if (AGA && !in && con & 1 && REG(BPLCON3) & 0x20) col = 0;        /* Rand schwarz */
                 if (fx >= 0 && fx < FB_W) framebuffer[y][fx] = col;
             }
         }
@@ -620,7 +667,14 @@ static void copper_line(void) {
     }
 }
 
+static SprBits spr_fetch(u32 p, int words) {
+    SprBits v = 0;
+    for (int i = 0; i < words; i++) v |= (SprBits)chip16(p + i * 2) << (SPR_TOP - 15 - i * 16);
+    return v;
+}
 static void sprites_line(void) {
+    static const u8 width[4] = {1, 2, 2, 4};
+    int w = AGA ? width[REG(FMODE) >> 2 & 3] : 1;
     for (int n = 0; n < 8; n++) {
         if (!DMA(5)) { spr[n].dma = 0; continue; }
         int pt = SPR0PT + n * 4;
@@ -629,16 +683,16 @@ static void sprites_line(void) {
         if (vpos == 25 || (vpos == spr[n].vstop && spr[n].dma == 2)) {
             u32 p = PTR(pt);
             reg_write(SPR0 + n * 8, chip16(p), 1);
-            reg_write(SPR0 + n * 8 + 2, chip16(p + 2), 1);
-            set_ptr(pt, p + 4);
+            reg_write(SPR0 + n * 8 + 2, chip16(p + w * 2), 1);
+            set_ptr(pt, p + w * 4);
             spr[n].dma = 1;
         }
         if (vpos == spr[n].vstart && spr[n].vstop != spr[n].vstart) spr[n].dma = 2;
         if (spr[n].dma == 2 && vpos != spr[n].vstop) {
             u32 p = PTR(pt);
-            spr[n].a = chip16(p); spr[n].b = chip16(p + 2);
+            spr[n].a = spr_fetch(p, w); spr[n].b = spr_fetch(p + w * 2, w);
             spr[n].armed = 1;
-            set_ptr(pt, p + 4);
+            set_ptr(pt, p + w * 4);
         }
     }
 }
@@ -653,6 +707,7 @@ static void begin_line(void) {
     }
     int vs = REG(DIWSTRT) >> 8, ve = REG(DIWSTOP) >> 8;
     if (!(ve & 0x80)) ve |= 0x100;
+    if (diw_high) { vs |= (REG(DIWHIGH) & 7) << 8; ve = (ve & 0xFF) | (REG(DIWHIGH) & 0x700); }
     diw_open = vpos >= vs && vpos < ve;
     if (no_picture) {                /* nur Ton: Copper rechnet weiter, gezeichnet wird nichts */
         fetched = 1; drawn = 1 << 20;
@@ -683,7 +738,13 @@ static void reg_write(int r, u16 v, int copper) {
     case INTENA: case INTREQ: setclr(r, v); if (irq_level() > cpu.imask) cpu_break(&cpu); return;
     case ADKCON: setclr(r, v); return;
     case DSKLEN: REG(r) = v; disk_start(v); cpu_break(&cpu); return;
-    case BLTSIZE: REG(r) = v; blit(v); cpu_break(&cpu); return;
+    case BLTSIZE: REG(r) = v; blit(v >> 6 ? v >> 6 : 1024, v & 63 ? v & 63 : 64); cpu_break(&cpu); return;
+#if AGA
+    case 0x05A: REG(BLTCON0) = (REG(BLTCON0) & 0xFF00) | (v & 0xFF); return;
+    case 0x05E: REG(r) = v; blit(REG(0x05C) & 0x7FFF ? REG(0x05C) & 0x7FFF : 32768, v & 0x7FF ? v & 0x7FF : 2048); cpu_break(&cpu); return;
+    case DIWSTRT: case DIWSTOP: diw_high = 0; break;
+    case DIWHIGH: diw_high = 1; break;
+#endif
     case BLTBDAT: REG(r) = v; return;
     case 0x088: cop.pc = PTR(COP1LC); cop.run = 1; cop.wait = 0; return;
     case 0x08A: cop.pc = PTR(COP2LC); cop.run = 1; cop.wait = 0; return;
@@ -692,6 +753,11 @@ static void reg_write(int r, u16 v, int copper) {
     REG(r) = v;
     if (r >= COLOR && r < COLOR + 64) {
         int i = (r - COLOR) / 2;
+        if (AGA) {
+            u32 *q = &palette[(REG(BPLCON3) >> 13) * 32 + i], x = rgb(v);
+            *q = REG(BPLCON3) & 0x200 ? (*q & 0xF0F0F0) | (x & 0x0F0F0F) : x;
+            return;
+        }
         palette[i] = rgb(v);
         palette[i + 32] = palette[i] >> 1 & 0x7F7F7F;
     } else if (r >= SPR0 && r < SPR0 + 64) {
@@ -700,8 +766,8 @@ static void reg_write(int r, u16 v, int copper) {
         case 0: spr[n].pos = v; spr[n].vstart = v >> 8 | (spr[n].ctl & 4) << 6; break;
         case 2: spr[n].ctl = v; spr[n].armed = 0;
             spr[n].vstart = spr[n].pos >> 8 | (v & 4) << 6; spr[n].vstop = v >> 8 | (v & 2) << 7; break;
-        case 4: spr[n].a = v; spr[n].armed = 1; break;
-        case 6: spr[n].b = v; break;
+        case 4: spr[n].a = (SprBits)v << (SPR_TOP - 15); spr[n].armed = 1; break;
+        case 6: spr[n].b = (SprBits)v << (SPR_TOP - 15); break;
         }
     } else if (r >= AUD0 && r < AUD0 + 64 && (r & 15) == 10) {
         int n = (r - AUD0) >> 4;
@@ -720,7 +786,8 @@ static u16 reg_read(int r) {
     if (h > 226) { h -= 227; v = (v + 1) % LINES; }
     switch (r) {
     case DMACONR: return (REG(DMACON) & 0x7FF) | (REG(DMACONR) & 0x2000) | (now() < blit_done ? 0x4000 : 0);
-    case VPOSR: return 0x8000 | (v >> 8 & 1);
+    case 0x07C: return AGA ? 0x00F8 : 0xFFFF;                /* Lisa */
+    case VPOSR: return (AGA ? 0xA200 : 0x8000) | (v >> 8 & 1);
     case 0x006: return (v & 0xFF) << 8 | (h & 0xFF);
     case 0x00A: return joydat(0);
     case 0x00C: return joydat(1);
@@ -824,6 +891,7 @@ void hw_reset(Cpu *c) {
     cia[0].la = cia[0].lb = cia[1].la = cia[1].lb = 0xFFFF;
     cop.run = 0;
     REG(DSKSYNC) = 0x4489;
+    if (AGA) { REG(BPLCON3) = 0x0C00; REG(BPLCON4) = 0x0011; diw_high = 0; }
 }
 
 /* -- Hauptschleife ---------------------------------------------------- */
@@ -861,6 +929,7 @@ void amiga_state(State *s) {
     for (int i = 0; i < 4; i++) { ST(s, drive[i].cyl); ST(s, drive[i].motor); ST(s, drive[i].change); }
     ST(s, dsk_armed); ST(s, dsk_left); ST(s, dsk_synced); ST(s, dsk_done); ST(s, dsk_pos_time);
     ST(s, aud); ST(s, afrac); ST(s, lp); ST(s, palette); ST(s, spr); ST(s, cop);
+    if (AGA) ST(s, diw_high);
 }
 void amiga_state_loaded(void) {
     track_key = -1; afill = 0;

@@ -16,6 +16,7 @@ void set_sr(Cpu *c, u32 v) {
 void exception(Cpu *c, int vec) {
     u16 sr = get_sr(c);
     set_sr(c, sr | 0x2000);
+    if (AGA) { c->a[7] -= 2; W16(c->a[7], vec * 4); }     /* Rahmenformat 0 */
     c->a[7] -= 4; W32(c->a[7], c->pc);
     c->a[7] -= 2; W16(c->a[7], sr);
     c->pc = R32(vec * 4);
@@ -24,6 +25,6 @@ void exception(Cpu *c, int vec) {
 void do_rte(Cpu *c) {
     u16 sr = R16(c->a[7]);
     c->pc = R32(c->a[7] + 2);
-    c->a[7] += 6;
+    c->a[7] += AGA ? 8 : 6;
     set_sr(c, sr);
 }

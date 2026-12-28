@@ -15,7 +15,22 @@ typedef struct Cpu {
     i32 debt;              /* zurueckgelegte Takte nach cpu_break() */
 } Cpu;
 
+/* AGA=1: Bauvariante wie ein Amiga 1200 mit 68020, 2 MB Chip-RAM und 8 MB Fast-RAM direkt dahinter */
+#ifndef AGA
+#define AGA 0
+#endif
+#if AGA
+#define RAM_SIZE 0xA00000u
+#define CHIP_SIZE 0x200000u
+#define CYC(n) ((n) / 4)       /* 68020 mit Fast-RAM gegenueber dem 68000 */
+void bcc_long(Cpu *c, u16 op);
+int op020(Cpu *c, u16 op);
+#else
 #define RAM_SIZE 0x100000u /* 1 MB Chip-RAM */
+#define CHIP_SIZE RAM_SIZE
+#define CYC(n) (n)
+#define op020(c, op) 0
+#endif
 extern u8 ram[RAM_SIZE + 8];
 extern u8 codepage[(RAM_SIZE >> 8) + 1]; /* 1: Seite enthaelt uebersetzten Code */
 

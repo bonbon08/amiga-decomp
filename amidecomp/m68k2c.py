@@ -839,14 +839,14 @@ def interpreter_source() -> str:
         x = Symbolic(op)
         try:
             emit(x)
-            text = " ".join(x.out) + f" c->cyc -= {x.cycles};"
+            text = " ".join(x.out) + f" c->cyc -= CYC({x.cycles});"
         except Illegal:
-            text = f"c->pc -= 2; exception(c, {10 if op >> 12 == 10 else 11 if op >> 12 == 15 else 4}); c->cyc -= 34;"
+            text = f"if (op020(c, op)) return; c->pc -= 2; exception(c, {10 if op >> 12 == 10 else 11 if op >> 12 == 15 else 4}); c->cyc -= 34;"
         table.append(bodies.setdefault(text, len(bodies)))
     out = ["/* Automatisch erzeugt von amidecomp.m68k2c, nicht bearbeiten */", '#include "cpu_ops.h"',
            "#define X (op >> 9 & 7)", "#define Y (op & 7)", "#define QUICK ((op >> 9 & 7) ? (u32)(op >> 9 & 7) : 8u)"]
     out += [f"static void op_{n}(Cpu *c, u16 op) {{ {t} }}" for t, n in bodies.items()]
     out.append("static void (*const T[])(Cpu *, u16) = {" + ",".join(f"op_{n}" for n in range(len(bodies))) + "};")
     out.append("static const u16 IX[65536] = {" + ",".join(map(str, table)) + "};")
-    out.append("void interp_step(Cpu *c) { u16 op = F16(c); T[IX[op]](c, op); }")
+    out += ["void interp_step(Cpu *c) {", "u16 op = F16(c);", "#if AGA", "if ((op & 0xF0FF) == 0x60FF) { bcc_long(c, op); return; }", "#endif", "T[IX[op]](c, op); }"]
     return "\n".join(out) + "\n"

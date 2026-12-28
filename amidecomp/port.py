@@ -14,7 +14,7 @@ from . import m68k2c, recomp
 
 RUNTIME = Path(__file__).parent / "runtime"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "amidecomp"
-SOURCES = ["cpu.c", "recomp.c", "amiga.c", "hle.c", "main.c", "window.c", "menu.c", "input.c", "remaster.c", "objects.c", "state.c"]
+SOURCES = ["cpu.c", "cpu020.c", "recomp.c", "amiga.c", "hle.c", "main.c", "window.c", "menu.c", "input.c", "remaster.c", "objects.c", "state.c"]
 
 
 class PortError(Exception):
@@ -129,12 +129,14 @@ def bundle(disk: Path, learned: Path, exe: Path, profile: Path | None, pack: Pat
     return exe
 
 
-def build(exe: Path, layers: list[recomp.Layer], embed: str | None = None, sdl_config: Path | None = None) -> recomp.Translator:
+def build(exe: Path, layers: list[recomp.Layer], embed: str | None = None, sdl_config: Path | None = None, aga: bool = False) -> recomp.Translator:
     tr = recomp.Translator()
     for lay in layers:
         tr.add(lay)
     sdl = subprocess.run([str(sdl_config), "--cflags", "--static-libs"] if sdl_config else [_tool("sdl2-config"), "--cflags", "--libs"], capture_output=True, text=True, check=True).stdout.split()
     cflags = [f for f in sdl if f[:2] in ("-I", "-D")]
+    if aga:
+        cflags.append("-DAGA=1")
     units = {n: (RUNTIME / n).read_text() for n in SOURCES}
     units["interp.c"] = m68k2c.interpreter_source()
     code = tr.source()
@@ -146,7 +148,7 @@ def build(exe: Path, layers: list[recomp.Layer], embed: str | None = None, sdl_c
     objs = compile_all(units, cflags)
     tmp = exe.with_name(f".{exe.name}.{os.getpid()}")       # ein laufendes Spiel nicht ueberschreiben
     subprocess.run([_tool("gcc", "clang"), *(["-s"] if embed else []), "-o", str(tmp), *map(str, objs),
-                    *[f for f in sdl if f not in cflags], "-lm", "-lpthread"], check=True)
+                    *[f for f in sdl if f[:2] not in ("-I", "-D")], "-lm", "-lpthread"], check=True)
     tmp.replace(exe)
     return tr
 

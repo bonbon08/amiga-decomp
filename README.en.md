@@ -193,6 +193,15 @@ Packs contain original graphics and do not belong in the repository.
 - [x] 6. 68000 → C translator with a generic Amiga runtime
 - [x] 7. Remaster options: widescreen, HD, gradients, graphics packs
 
+### AGA games
+
+```sh
+amidecomp aga disk1.adf disk2.adf disk3.adf -o game      # one program file, disks in DF0 to DF3
+```
+
+This recreates an Amiga 1200 with 68020, 2 MB chip and 8 MB fast RAM, 8 bitplanes and 24-bit colours. It runs in the
+interpreter, without translation to C and without the remaster options. Tested with Turrican 2 AGA 1.20 (all five worlds).
+
 The runtime reads Extended ADF (`UAE--ADF`) including raw tracks; the tool extracts files from it for Turrican II only.
 Not supported: long filename disks (DOS\6, DOS\7) and the newer `UAE-1ADF` form.
 

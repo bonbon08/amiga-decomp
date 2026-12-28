@@ -230,7 +230,7 @@ static u8 ciaa_pra(void) {
     if (d >= 0) {
         if (drive[d].change || !drive[d].data) v &= ~4;
         if (!drive[d].cyl) v &= ~16;
-        if (drive[d].motor && drive[d].data) v &= ~32;
+        if ((drive[d].motor || d) && drive[d].data) v &= ~32;       /* DF1 bis DF3 melden bei stehendem Motor ihre Kennung */
     }
     if (joy[0] & 16) v &= ~64;
     if (joy[1] & 16) v &= ~128;

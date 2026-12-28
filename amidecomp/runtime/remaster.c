@@ -292,6 +292,7 @@ static void track(int top, int bottom, int hs, int he) {
 
 /* -- Ausgabe ---------------------------------------------------------- */
 void rm_init(void) {
+    if (AGA) { rm_scale = rm_wide = rm_sky = rm_smooth = 0; return; }      /* kennt nur OCS-Bilder */
     if (pack && !rm_scale) rm_scale = pack_scale;
     if (pack && rm_scale != pack_scale) { fprintf(stderr, "Paket hat Massstab %d, nutze diesen\n", pack_scale); rm_scale = pack_scale; }
     if (!rm_scale && (rm_wide || rm_sky || rm_smooth || dumping)) rm_scale = rm_smooth ? 4 : 1;
@@ -311,6 +312,7 @@ void rm_state_loaded(void) {
 int rm_has_pack(void) { return pack != 0; }
 /* Umschalten im laufenden Spiel; wirkt ab dem naechsten Bild */
 void rm_set(int scale, int wide, int sky, int smooth) {
+    if (AGA) return;
     if (pack) scale = pack_scale;
     if (!scale && (wide || sky || smooth || dumping)) scale = smooth ? 4 : 1;
     if (scale > 6) scale = 6;

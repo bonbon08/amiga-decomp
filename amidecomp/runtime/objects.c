@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "remaster.h"
+#include "state.h"
 
 static struct { u32 list, shots, n_shots, shot_table, fine_x, fine_y, ready, back, origin, drawn; int left; u32 bullets, n_bullets, bullet_gfx, jolt_x, jolt_y, jolt_xv, jolt_yv, ring; } o;
 static struct { u32 a; int n, always; u8 old[32], neu[32]; } patch[24];
@@ -100,7 +101,8 @@ void rm_patches(int on, int level) {
 /* Animierte Kacheln (Wasser, Lichter) kopiert das Spiel jedes Bild in den verdeckten Puffer; je Puffer mitlesen */
 #define TILE_BYTES 512
 static u8 tile_copy[3][256][TILE_BYTES], tile_known[3][256];      /* 0 und 1: Puffer, 2: gezeigter Stand */
-static int slot_of(u32 back) { static u32 first; if (!first) first = back; return back != first; }
+static u32 first_buffer;
+static int slot_of(u32 back) { if (!first_buffer) first_buffer = back; return back != first_buffer; }
 static struct { u32 d, base; int lines, step, cx, cy; u8 px[TILE_BYTES]; } copied[512];
 static int n_copied;
 void rm_tile_blit(u32 a, u32 d, int w, int h, int stride) {
@@ -172,12 +174,19 @@ static void snapshot(Items *s) {
     if (o.drawn && patched) W8(o.drawn, 0);
     if (!s->drawn) s->n = 0;
 }
-static int swap_jx, swap_jy;
+static int swap_jx, swap_jy, was, jx, jy;
+static u32 last;
+/* patched steht am Ende des Zustands (rm_state_patched) */
+void rm_objects_state(State *s) {
+    ST(s, next); ST(s, swapped); ST(s, shown); ST(s, tile_copy); ST(s, tile_known); ST(s, first_buffer); ST(s, copied); ST(s, n_copied);
+    ST(s, swap_jx); ST(s, swap_jy); ST(s, was); ST(s, jx); ST(s, jy); ST(s, last); ST(s, hits); ST(s, n_hits);
+}
+void rm_state_tail(State *s) { ST(s, patched); }
+int rm_state_patched(const u8 *end) { int v; memcpy(&v, end - sizeof v, sizeof v); return v; }
+u64 rm_patch_hash(void) { return fnv(find, sizeof find, fnv(patch, sizeof patch, FNV)); }
 /* Jede Bildzeile: Das Spiel meldet ein fertiges Bild (ready) und tauscht dann im Bildwechsel die Puffer (back).
  * So gehoert der festgehaltene Stand immer genau zum gezeigten Bild, auch wenn das Spiel ruckelt oder pausiert. */
 void rm_objects_poll(void) {
-    static int was, jx, jy;
-    static u32 last;
     if (!o.ready) return;
     int now = R8(o.ready) != 0;
     u32 back = R32(o.back);

@@ -35,6 +35,17 @@ LZHUF-gepackte PIK-Format von Space 1889, dazu ILBMs mitten in anderen Daten.
 Rohe Bitplanes haben keinen Kopf: Position, Breite und Farbtiefe findet man mit
 `view`, der Viewer zeigt dann den passenden `planes`-Befehl an.
 
+### Musik und Klänge
+
+```sh
+amidecomp sound disk.adf -o klang   # Module, Samples, Effekte
+```
+
+Erkannt werden ProTracker-Module (als `.mod` und einzelne Samples), IFF 8SVX und TFMX (Noten, Samples), auch mitten in
+anderen Daten. Bei Turrican II spielt der Original-Abspieler des Spiels alle Lieder und Effekte der fünf Welten ab und
+wird als WAV aufgenommen (braucht `unicorn`, SDL2 und gcc). Bei allen anderen übersetzten Spielen schreibt
+`--dump-sounds DIR` während des Spielens jeden Klang mit, `--wav DATEI` (mit `--frames`) den ganzen Ton.
+
 ### Entpacker
 
 ```sh
@@ -101,9 +112,11 @@ Das Ergebnis ist ein Linux-Programm (SDL2) samt lesbarem `code.c`. Kickstart wir
   Ausgabeordner ergänzen das Gelernte.
 
 Optionen des fertigen Programms: `--frames N` (ohne Fenster), `--shots DIR --every N`, `--wav DATEI`,
+`--dump-sounds DIR`, `--no-picture`, `--save-state DATEI`, `--load-state DATEI`, `--autofire N` (Schüsse je Sekunde),
 `--input DATEI`, `--interpret`, `--verify N` (jeden N-ten Block gegen den Interpreter rechnen), `--real-disk`.
 
-**Bedienung:** Pfeile, Strg oder Enter = Feuer, F11 = Vollbild, **F12 = Einstellungen** (am Controller Start). Dort lassen sich
+**Bedienung:** Pfeile, Strg oder Enter = Feuer, Umschalt links (Controller: RB) = Dauerfeuer, F5/F9 = Stand sichern/laden
+(neun Plätze, Auswahl im Menü, Ablage in `~/.local/share/amidecomp`), F11 = Vollbild, **F12 = Einstellungen** (am Controller Start). Dort lassen sich
 Tastatur und Controller frei belegen (zwei Tasten je Aktion, Belegung je Controllermodell), Eingabegerät, Seitenverhältnis, Vollbild,
 Remaster-Optionen, Lautstärke und Tonausgabe wählen. Controller dürfen im Betrieb ein- und ausgesteckt werden. Gespeichert wird in
 `~/.config/amidecomp/einstellungen.txt`; die Bildoptionen dort gehen denen der Befehlszeile vor.
@@ -121,7 +134,8 @@ Die übersetzten Programme verstehen zusätzlich (frei kombinierbar; nur `--wide
 |---|---|
 | `--wide --profile amidecomp/profiles/turrican2.txt` | 16:9 mit zusätzlich sichtbaren Levelteilen statt Streckung |
 | `--smooth-sky` | Copper-Farbstufen werden ein stufenloser Verlauf |
-| `--hd N`, `--smooth` | N-fache Auflösung, geglättete Kanten (2x oder 4x) |
+| `--hd N` | N-fache Auflösung |
+| `--aa N`, `--smooth` | Kantenglättung 2x, 4x, 8x oder 16x (`--smooth` = 4x). Feiner als die Auflösung heißt: weiche statt harte Kanten |
 | `--pack pack.bin` | eigene HD-Grafiken |
 | `--dump-gfx DATEI` | benutzte Grafiken für ein Paket mitschneiden |
 

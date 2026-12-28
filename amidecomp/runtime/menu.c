@@ -3,6 +3,7 @@
 #include <string.h>
 #include "ui.h"
 #include "font.h"
+#include "state.h"
 
 int menu_open, audio_ok;
 static SDL_Texture *font;
@@ -57,10 +58,10 @@ void ui_banner(SDL_Renderer *r, const char *s) {
 
 /* -- Inhalt ------------------------------------------------------------ */
 enum { M_RESUME, M_H1, M_FULL, M_ASPECT, M_INTEGER, M_WIDE, M_HD, M_SMOOTH, M_SKY, M_H2, M_VOLUME, M_AUDIO, M_TONE,
-       M_H3, M_SOURCE, M_KEYS, M_PAD, M_PORT, M_H4, M_RESTART, M_QUIT, M_N };
+       M_H3, M_SOURCE, M_KEYS, M_PAD, M_PORT, M_AUTO, M_H4, M_SLOT, M_SAVE, M_LOAD, M_RESTART, M_QUIT, M_N };
 static const char *label[M_N] = {"Weiterspielen", "Bild", "Vollbild", "Seitenverhältnis", "Nur ganze Vielfache", "Breitbild (mehr Level)", "Auflösung",
     "Kanten glätten", "Himmel glätten", "Ton", "Lautstärke", "Ausgabegerät", "Testton abspielen", "Steuerung", "Eingabegerät", "Tastatur belegen",
-    "Controller belegen", "Joystick-Anschluss", "Spiel", "Neu starten", "Beenden"};
+    "Controller belegen", "Joystick-Anschluss", "Dauerfeuer", "Spiel", "Speicherplatz", "Stand speichern", "Stand laden", "Neu starten", "Beenden"};
 static int header(int i) { return page == PAGE_MAIN && (i == M_H1 || i == M_H2 || i == M_H3 || i == M_H4); }
 static int rows(void) { return page == PAGE_MAIN ? M_N : A_N + 2; }
 static void value(int i, char *o, int n) {
@@ -73,7 +74,7 @@ static void value(int i, char *o, int n) {
     case M_INTEGER: snprintf(o, n, "%s", set.integer ? yes : no); break;
     case M_WIDE: snprintf(o, n, "%s", !rm_has_profile() ? "kein Profil" : rm_wide ? yes : no); break;
     case M_HD: if (!rm_scale) snprintf(o, n, "Original"); else snprintf(o, n, rm_has_pack() ? "%dx (Grafikpaket)" : "%dx", rm_scale); break;
-    case M_SMOOTH: snprintf(o, n, "%s", rm_smooth ? yes : no); break;
+    case M_SMOOTH: if (rm_smooth) snprintf(o, n, "%dx", rm_smooth); else snprintf(o, n, "%s", no); break;
     case M_SKY: snprintf(o, n, "%s", rm_sky ? yes : no); break;
     case M_VOLUME: snprintf(o, n, "%d %%", set.volume); break;
     case M_AUDIO: snprintf(o, n, "%s%s", *set.audio ? set.audio : "Standard", audio_ok ? "" : " (Fehler!)"); break;
@@ -85,6 +86,8 @@ static void value(int i, char *o, int n) {
         else snprintf(o, n, "%s%s", set.pad_name, there ? "" : " (fehlt)");
         break; }
     case M_PAD: snprintf(o, n, "%s", pad_current() ? pad_current()->name : "keiner angeschlossen"); break;
+    case M_AUTO: if (set.autofire) snprintf(o, n, "%d Schuss/s", fire_rates[set.autofire]); else snprintf(o, n, "%s", no); break;
+    case M_SLOT: state_label(set.slot, o, n); break;
     case M_PORT: snprintf(o, n, "%s", set.port1 ? "1 (Maus)" : "2 (üblich)"); break;
     }
 }
@@ -116,11 +119,19 @@ static int change(int i, int d) {
     case M_AUDIO: step_audio(d); return DO_AUDIO;
     case M_SOURCE: step_source(d); return DO_NOTHING;
     case M_PORT: set.port1 ^= 1; return DO_NOTHING;
+    case M_AUTO: set.autofire = (set.autofire + d + 4) % 4; return DO_NOTHING;
+    case M_SLOT: set.slot = (set.slot - 1 + d + SLOTS) % SLOTS + 1; return DO_NOTHING;
     case M_WIDE:
         if (!rm_has_profile()) { snprintf(note, sizeof note, "Breitbild braucht ein Profil für das Spiel (--profile)."); return DO_NOTHING; }
         wide ^= 1; break;
     case M_SKY: sky ^= 1; break;
-    case M_SMOOTH: smooth ^= 1; if (smooth && scale != 2 && scale != 4) scale = 4; break;
+    case M_SMOOTH: {
+        static const int steps[5] = {0, 2, 4, 8, 16};
+        int k = 0;
+        while (k < 4 && steps[k] < smooth) k++;
+        smooth = steps[(k + d + 5) % 5];
+        if (smooth && scale != 2 && scale != 4 && !rm_has_pack()) scale = 4;
+        break; }
     case M_HD: {
         static const int steps[4] = {0, 1, 2, 4};
         int k = scale >= 4 ? 3 : scale >= 2 ? 2 : scale;
@@ -161,6 +172,8 @@ static int enter(void) {
     case M_KEYS: open_page(PAGE_KEYS); return DO_NOTHING;
     case M_PAD: if (pad_current()) open_page(PAGE_PAD); else snprintf(note, sizeof note, "Kein Controller gefunden. Einstecken genügt, kein Neustart nötig."); return DO_NOTHING;
     case M_TONE: return DO_TONE;
+    case M_SAVE: settings_save(); return DO_SAVE;
+    case M_LOAD: settings_save(); return DO_LOAD;
     case M_RESTART: settings_save(); return DO_RESTART;
     case M_QUIT: settings_save(); return DO_QUIT;
     }

@@ -7,7 +7,7 @@
 #include <string.h>
 #include "remaster.h"
 
-static struct { u32 list, shots, n_shots, shot_table, fine_x, fine_y, ready, back, origin, drawn; int left; } o;
+static struct { u32 list, shots, n_shots, shot_table, fine_x, fine_y, ready, back, origin, drawn; int left; u32 bullets, n_bullets, bullet_gfx, jolt_x, jolt_y, jolt_xv, jolt_yv, ring; } o;
 static struct { u32 a; int n, always; u8 old[32], neu[32]; } patch[24];
 static int n_patch, patched;
 /* Befehlsfolgen in nachgeladenem Levelcode: Adresse unbekannt, daher Suche im Bereich */
@@ -17,7 +17,7 @@ static int n_find, n_hits;
 static u32 find_lo, find_hi;
 
 typedef struct { i32 x, y; u32 desc; u8 flash, shot, full; } Item;
-typedef struct { Item it[128]; int n, x, y, ok, drawn; } Items;
+typedef struct { Item it[128]; int n, x, y, ok, drawn, fine, slot; } Items;
 static Items next, swapped, shown;           /* fertig gezeichnet; umgeschaltet; gerade auf dem Bildschirm */
 
 static int hexbytes(const char *s, u8 *out) {
@@ -28,11 +28,14 @@ static int hexbytes(const char *s, u8 *out) {
 }
 int rm_objects_profile(const char *line) {
     char old[80], neu[80];
-    unsigned a, b, c;
+    unsigned a, b, c, d;
     if (sscanf(line, "objects %x", &a) == 1) { o.list = a; return 1; }
     if (sscanf(line, "shots %x %x %x", &a, &b, &c) == 3) { o.shots = a; o.n_shots = b; o.shot_table = c; return 1; }
     if (sscanf(line, "fine %x %x", &a, &b) == 2) { o.fine_x = a; o.fine_y = b; return 1; }
     if (sscanf(line, "frame %x %x %x", &a, &b, &c) == 3) { o.ready = a; o.back = b; o.origin = c; return 1; }
+    if (sscanf(line, "bullets %x %x %x", &a, &b, &c) == 3 && b <= 32) { o.bullets = a; o.n_bullets = b; o.bullet_gfx = c; return 1; }
+    if (sscanf(line, "ring %x", &a) == 1) { o.ring = a; return 1; }
+    if (sscanf(line, "shake %x %x %x %x", &a, &b, &c, &d) == 4) { o.jolt_x = a; o.jolt_y = b; o.jolt_xv = c; o.jolt_yv = d; return 1; }
     if (sscanf(line, "drawn %x %x", &a, &b) == 2 && a < RAM_SIZE) { o.drawn = a; o.left = (i16)b; return 1; }
     if (sscanf(line, "level %x %x", &a, &b) == 2 && a < b && b < RAM_SIZE) { find_lo = a; find_hi = b; return 1; }
     if (sscanf(line, "find %79s %79s", old, neu) == 2 && n_find < 24) {
@@ -94,6 +97,49 @@ void rm_patches(int on, int level) {
     }
 }
 
+/* Animierte Kacheln (Wasser, Lichter) kopiert das Spiel jedes Bild in den verdeckten Puffer; je Puffer mitlesen */
+#define TILE_BYTES 512
+static u8 tile_copy[3][256][TILE_BYTES], tile_known[3][256];      /* 0 und 1: Puffer, 2: gezeigter Stand */
+static int slot_of(u32 back) { static u32 first; if (!first) first = back; return back != first; }
+static struct { u32 d, base; int lines, step, cx, cy; u8 px[TILE_BYTES]; } copied[512];
+static int n_copied;
+void rm_tile_blit(u32 a, u32 d, int w, int h, int stride) {
+    int tw = rm_tile_size();
+    if (!o.ring || !tw || w * 16 != tw || h * w * 2 > TILE_BYTES || tw * tw / 2 > TILE_BYTES || stride < 48 || stride % 48 || n_copied == 512) return;
+    u32 back = R32(o.back), base = R32(back + 4);
+    if (d - base >= 48 * 4 * 256 || a - d == R32(back + 12)) return;   /* fremder Puffer; Wiederherstellen hinter Figuren */
+    copied[n_copied].d = d; copied[n_copied].base = base; copied[n_copied].lines = h; copied[n_copied].step = stride / 48;
+    rm_camera(&copied[n_copied].cx, &copied[n_copied].cy);
+    for (int r = 0; r < h; r++) memcpy(copied[n_copied].px + r * w * 2, ram + d + r * stride, w * 2);
+    n_copied++;
+}
+/* erst zuordnen, wenn das Bild fertig ist: waehrend des Scrollens passen Kamera und Puffer noch nicht zusammen */
+static void tiles_resolve(void) {
+    int tw = rm_tile_size(), wide = tw / 8, s = slot_of(R32(o.back)), cx, cy;
+    u32 base = R32(R32(o.back) + 4);
+    rm_camera(&cx, &cy);
+    for (int i = 0; i < n_copied; i++) {
+        u32 off = copied[i].d - base;
+        if (copied[i].base != base || copied[i].cx != cx || copied[i].cy != cy || off % 48 * 8 % tw) continue;
+        if (copied[i].step == 1 && off / 48 % 4) continue;        /* Nachbarspalte neben dem Ring */
+        for (int l = 0; l < copied[i].lines; l++) {               /* manche Level erneuern nur einzelne Bitebenen */
+            int line = off / 48 + l * copied[i].step, y = (line / 4 + R16(o.ring)) & 255;
+            int t = line >= 1024 || y >= 224 ? -1 : rm_tile_at(cx + off % 48 * 8, cy + y);
+            if (t < 0) continue;
+            if (!tile_known[s][t]) {
+                u32 from = R32(R32(rm_tile_table()) + t * 4);
+                if (from >= RAM_SIZE - TILE_BYTES) continue;
+                memcpy(tile_copy[s][t], ram + from, TILE_BYTES);
+                tile_known[s][t] = 1;
+            }
+            memcpy(tile_copy[s][t] + (y % tw * 4 + line % 4) * wide, copied[i].px + l * wide, wide);
+        }
+    }
+    n_copied = 0;
+}
+const u8 *rm_tile_data(int t) { return tile_known[2][t] ? tile_copy[2][t] : 0; }
+void rm_tiles_forget(void) { memset(tile_known, 0, sizeof tile_known); n_copied = 0; }
+
 /* Kameralage, Figuren und Schuesse so festhalten, wie das Spiel sie gerade fertig gezeichnet hat */
 static void snapshot(Items *s) {
     int cx, cy, n = 0;
@@ -114,16 +160,23 @@ static void snapshot(Items *s) {
         left--;
         s->it[n++] = (Item){(i16)R16(q + 2) + dx, (i16)R16(q + 4) + dy, o.shot_table + type * 4, 0, 1, 0};
     }
-    s->n = n; s->ok = 1;
+    for (u32 k = 0; k < o.n_bullets; k++) {
+        u32 q = o.bullets + k * 8;
+        if (R16(q)) s->it[n++] = (Item){(i16)R16(q) + dx, (i16)R16(q + 2) + dy, o.bullet_gfx, 0, 1, 0};
+    }
+    s->n = n; s->ok = 1; s->fine = (i16)R16(o.fine_x);
+    s->slot = slot_of(R32(o.back));
+    if (o.ring && rm_tile_size()) tiles_resolve();
     /* Bei Tod und Ueberblendung zeichnet das Spiel keine Figuren mehr, behaelt aber die Liste */
     s->drawn = !o.drawn || !patched || R8(o.drawn);
     if (o.drawn && patched) W8(o.drawn, 0);
     if (!s->drawn) s->n = 0;
 }
+static int swap_jx, swap_jy;
 /* Jede Bildzeile: Das Spiel meldet ein fertiges Bild (ready) und tauscht dann im Bildwechsel die Puffer (back).
  * So gehoert der festgehaltene Stand immer genau zum gezeigten Bild, auch wenn das Spiel ruckelt oder pausiert. */
 void rm_objects_poll(void) {
-    static int was;
+    static int was, jx, jy;
     static u32 last;
     if (!o.ready) return;
     int now = R8(o.ready) != 0;
@@ -131,12 +184,21 @@ void rm_objects_poll(void) {
     if (now && !was) snapshot(&next);
     if (back != last) {
         if (!next.ok) snapshot(&next);
-        swapped = next; next.ok = 0; last = back;
+        swapped = next; next.ok = 0; last = back; swap_jx = jx; swap_jy = jy;
     }
     was = now;
+    jx = o.jolt_x && R8(o.jolt_x); jy = o.jolt_y && R8(o.jolt_y);
 }
 /* Bildanfang: Der Copper laedt die Bildadressen, bevor das Spiel umschaltet; ein Tausch wirkt also erst im naechsten Bild */
-void rm_objects_frame(void) { shown = swapped; }
+void rm_objects_frame(void) {
+    /* Erschuetterung: Das Spiel wuerfelt beim Umschalten eine Verschiebung aus */
+    if (swap_jx) swapped.x += (swapped.fine & 15) - (R16(o.jolt_xv) & 15);
+    if (swap_jy) swapped.y += (i16)R16(o.jolt_yv);
+    swap_jx = swap_jy = 0;
+    shown = swapped;
+    memcpy(tile_copy[2], tile_copy[shown.slot], sizeof tile_copy[2]);
+    memcpy(tile_known[2], tile_known[shown.slot], sizeof tile_known[2]);
+}
 void rm_objects_forget(void) { shown.ok = swapped.ok = next.ok = 0; }
 int rm_objects_camera(int *x, int *y) { *x = shown.x; *y = shown.y; return shown.ok; }
 int rm_objects_drawn(void) { return !shown.ok || shown.drawn; }

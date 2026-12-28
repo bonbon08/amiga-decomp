@@ -281,6 +281,7 @@ static void blit(u16 size) {
     if (c1 & 1) { blit_line(h); return; }
     int desc = c1 >> 1 & 1, as = c0 >> 12, bs = c1 >> 12, step = desc ? -2 : 2, fill = c1 >> 3 & 3, zero = 1;
     u32 a = PTR(BLTAPT), b = PTR(BLTBPT), c = PTR(BLTCPT), d = PTR(BLTDPT);
+    u32 a0 = a, d0 = d;
     int am = (i16)REG(BLTAMOD), bm = (i16)REG(BLTBMOD), cm = (i16)REG(BLTCMOD), dm = (i16)REG(BLTDMOD);
     if (desc) am = -am, bm = -bm, cm = -cm, dm = -dm;
     u16 ad = REG(BLTADAT), bd = REG(BLTBDAT), cd = REG(BLTCDAT), aold = 0, bold = 0;
@@ -331,6 +332,7 @@ static void blit(u16 size) {
     if (use & 2) set_ptr(BLTCPT, c);
     if (use & 1) set_ptr(BLTDPT, d);
     REG(DMACONR) = zero ? 0x2000 : 0;
+    if (rm_wide && use == 9 && (c0 & 0xF0FF) == 0xF0 && !desc) rm_tile_blit(a0, d0, w, h, w * 2 + dm);
 }
 
 /* -- Paula ------------------------------------------------------------ */

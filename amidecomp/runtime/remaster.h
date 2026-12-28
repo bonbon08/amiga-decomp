@@ -27,6 +27,12 @@ void rm_frame(void);
 void rm_camera(int *x, int *y);              /* Kachelkamera des Spiels in Pixeln */
 /* objects.c */
 int rm_objects_profile(const char *line);
+void rm_tile_blit(u32 src, u32 dst, int words, int lines, int stride);
+const u8 *rm_tile_data(int tile);
+void rm_tiles_forget(void);
+int rm_tile_size(void);
+u32 rm_tile_table(void);
+int rm_tile_at(int x, int y);
 void rm_objects_poll(void);
 void rm_objects_frame(void);
 void rm_objects_forget(void);

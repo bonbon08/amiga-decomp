@@ -206,15 +206,29 @@ int rm_profile(const char *path) {
     return prof.ok;
 }
 static struct { u32 map, tiles; int w, h, x, y, valid, score; } world;
+int rm_tile_size(void) { return prof.ok && prof.planes == 4 && prof.tile_w == prof.tile_h ? prof.tile_w : 0; }
+u32 rm_tile_table(void) { return prof.tiles_ptr; }
+int rm_tile_at(int x, int y) {
+    u32 map = R32(prof.map_ptr);
+    int w = R16(prof.map_w), h = R16(prof.map_h);
+    x /= (int)prof.tile_w; y /= (int)prof.tile_h;
+    return x < 0 || y < 0 || x >= w || y >= h || map >= RAM_SIZE - 0x10000 ? -1 : R8(map + x * h + y);
+}
 static int world_pixel(int x, int y) {
     int tw = prof.tile_w, th = prof.tile_h;
     if (x < 0 || y < 0 || x >= world.w * tw || y >= world.h * th) return -1;
     int t = R8(world.map + x / tw * world.h + y / th);
     u32 p = R32(world.tiles + t * 4) + (y % th) * prof.planes * (tw / 8) + x % tw / 8;
     if (p >= RAM_SIZE - 64) return -1;
+    const u8 *live = rm_tile_data(t), *q = live ? live + (y % th) * prof.planes * (tw / 8) + x % tw / 8 : ram + p;
     int v = 0, bit = 7 - (x & 7);
-    for (u32 i = 0; i < prof.planes; i++) v |= (ram[p + i * (tw / 8)] >> bit & 1) << i;
+    for (u32 i = 0; i < prof.planes; i++) v |= (q[i * (tw / 8)] >> bit & 1) << i;
     return v;
+}
+/* Jenseits des Levelrands gespiegelt weiter, statt schwarz */
+static int beyond(int x) {
+    int w = world.w * (int)prof.tile_w;
+    return x < 0 ? -1 - x : x >= w ? 2 * w - 1 - x : x;
 }
 static int playfield(const Line *l) { return l->open && l->plane0 >= prof.lo && l->plane0 < prof.hi; }
 
@@ -223,7 +237,7 @@ static u32 world_source(int x, int y) {
     static int cached[256], stamp[256];
     int tw = prof.tile_w, th = prof.tile_h, t = R8(world.map + x / tw * world.h + y / th);
     if (stamp[t] != frame_count + 1) { stamp[t] = frame_count + 1; cached[t] = asset_id(R32(world.tiles + t * 4), tw / 16, th * prof.planes, 0); }
-    return cached[t] ? (u32)cached[t] << POS_BITS | ((y % th) * prof.planes * tw + x % tw) : 0;
+    return cached[t] && !rm_tile_data(t) ? (u32)cached[t] << POS_BITS | ((y % th) * prof.planes * tw + x % tw) : 0;
 }
 
 /* Lage der Kamera durch Vergleich des Bildes mit der Karte finden */
@@ -236,25 +250,23 @@ static int match_score(int wx, int wy, int top, int bottom, int hs, int he) {
             if (want <= 0 && !is) continue;
             all++; hit += want == is;
         }
-    return all < 20 ? 0 : hit * 1000 / all;
+    return all < 20 ? -1 : hit * 1000 / all;
 }
 void rm_camera(int *x, int *y) { *x = (i16)R16(prof.cam_col) * (int)prof.tile_w; *y = (i16)R16(prof.cam_row) * (int)prof.tile_h; }
 static void track(int top, int bottom, int hs, int he) {
     static int px, py, rest;
     world.valid = 0;
     if (!prof.ok || top < 0 || memcmp(ram + prof.match, prof.bytes, prof.n)) return;
+    if (world.map != R32(prof.map_ptr) || world.tiles != R32(prof.tiles_ptr)) rm_tiles_forget();
     world.map = R32(prof.map_ptr); world.tiles = R32(prof.tiles_ptr);
     world.w = R16(prof.map_w); world.h = R16(prof.map_h);
     if (world.map >= RAM_SIZE || world.tiles >= RAM_SIZE || !world.w || !world.h || world.w * world.h > 0x10000) return;
     int best = 0, bx = 0, by = 0, cx, cy;
-    if (rm_objects_camera(&cx, &cy)) {
-        by = cy;            /* Lage ist bekannt; nur Erschuetterungen verschieben das Bild noch */
-        for (int k = 0; k <= 16 && best < 970; k++) {
-            int dy = k & 1 ? (k + 1) / 2 : -k / 2, s = match_score(cx, cy + dy, top, bottom, hs, he);
-            if (s > best + (k ? 30 : 0)) best = s, by = cy + dy;
-        }
-        if (best >= 300 || !rm_objects_drawn()) { world.x = px = cx; world.y = py = by; world.valid = 1; world.score = best; return; }
-        best = 0;
+    if (rm_objects_camera(&cx, &cy)) {             /* Lage ist bekannt; der Vergleich klaert nur, ob der Level zu sehen ist */
+        best = match_score(cx, cy, top, bottom, hs, he);
+        world.x = px = cx; world.y = py = cy; world.score = best;
+        world.valid = best < 0 || best >= 200 || !rm_objects_drawn();
+        return;
     }
     for (int r = 0; r <= 8 && best < 1000; r++)     /* zuerst nah an der letzten Lage */
         for (int dy = -r; dy <= r; dy++)
@@ -318,7 +330,7 @@ static int edge_state(const Line *l, int x0, int inward, int wx, int wy) {
         same += l->spr[x] || (v < 0 ? 0 : v) == l->idx[x];
         rep += l->idx[x] == l->idx[x + inward];
     }
-    return same >= 12 ? 0 : rep >= 14 ? 1 : world.score >= 300 ? 0 : 2;
+    return same >= 12 ? 0 : rep >= 14 ? 1 : world.score < 0 || world.score >= 300 ? 0 : 2;
 }
 static int mod(int hd, int cur, int ref) {   /* Blenden und Blitze des Spiels auf die HD-Farbe uebertragen */
     if (cur == ref) return hd;
@@ -402,13 +414,13 @@ void rm_frame(void) {
             src_px[y][x] = 0;
             if (inside) src_px[y][x] = l->spr[px] || l->idx[px] == grad ? 0 : l->src[px];
             else if (pf && (px < l->hs || px >= l->he)) {
-                int v = world_pixel(world.x + px - hs, world.y + y0 + y - ptop);
+                int v = world_pixel(beyond(world.x + px - hs), world.y + y0 + y - ptop);
                 int s = side[px >= l->he];
                 if (s == 1) v = l->idx[(px < l->hs ? l->hs : l->he - 16) + ((px - l->hs) % 16 + 16) % 16];
                 if (s == 2) v = -1;
                 c = v < 0 ? 0 : l->pal[v];
                 is_bg[y][x] = v == grad;
-                if (pack && !s && v >= 0 && v != grad) src_px[y][x] = world_source(world.x + px - hs, world.y + y0 + y - ptop);
+                if (pack && !s && v >= 0 && v != grad) src_px[y][x] = world_source(beyond(world.x + px - hs), world.y + y0 + y - ptop);
             }
             base[y][x] = c;
         }

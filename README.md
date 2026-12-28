@@ -146,6 +146,7 @@ gleicht das aus:
 | Zeile | Bedeutung |
 |---|---|
 | `objects`, `shots`, `fine`, `frame` | Objektliste, Schüsse, Feinverschiebung, Bildwechsel: Gegner und Schüsse werden in den Randstreifen nachgezeichnet |
+| `bullets`, `shake`, `ring` | gegnerische Kugeln; Erschütterung des Bildes; Ringpuffer (für animierte Kacheln) |
 | `drawn ADRESSE LINKS` | Merker, ob das Spiel gerade Figuren zeichnet (bei Tod und Überblendung nicht), und kleinstes x, das seine Zeichenroutine verträgt; weiter links zeichnet die Laufzeit |
 | `patch ADRESSE ALT NEU`, `code ADRESSE NEU` | Eingriff an fester Adresse, nur wenn alle alten Bytes stimmen |
 | `level VON BIS`, `find ALT NEU` | Befehlsfolge im nachgeladenen Levelcode suchen und ersetzen, sobald ein Level läuft |

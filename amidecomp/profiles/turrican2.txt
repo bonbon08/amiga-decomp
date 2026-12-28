@@ -20,6 +20,11 @@ objects 12e
 shots 9b90 3d96 42d6
 fine 18a 18c
 frame 248 220 20
+# Gegnerische Kugeln (Liste, Anzahl, Grafik); Erschuetterung (Zaehler waagerecht/senkrecht, gewuerfelte Werte)
+bullets 3c6c f 3c60
+shake 22e 22f 6f86 6c50
+# Zeilenversatz im Ringpuffer; damit werden animierte Kacheln (Wasser, Lichter) aus dem Puffer mitgelesen
+ring 190
 # Eingriffe im Breitbild: Gegner entstehen und verschwinden ausserhalb des breiteren Bildes.
 # Aktivierung ($59D4): Bereich 3 Kacheln weiter links beginnen, Fenster x -80..400 statt etwa 0..350
 code fe000 4cb80003017e57406a0270004e75
@@ -41,6 +46,7 @@ patch 7ad6 b07c0190 b07c01a0
 patch 7d54 b07cffe0 b07cffa0
 patch 7d60 b07c0190 b07c01a0
 # Schuesse und Truemmer bis x = 368 statt 336
+patch 3bfa b07c01506e4c b07c01786e4c
 patch 3fc4 b07c0150 b07c0170
 patch 67aa b07c0150 b07c0170
 patch 3ea6 b07c0150 b07c0170

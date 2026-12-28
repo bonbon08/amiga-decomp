@@ -1,0 +1,12 @@
+.venv/
+.tools/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+out/
+# Disk-Images und daraus extrahierte Daten sind urheberrechtlich geschuetzt
+*.adf
+*.adz
+*.ipf
+*.dms
+*.hdf

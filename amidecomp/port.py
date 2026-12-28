@@ -5,6 +5,8 @@ import hashlib
 import os
 import shutil
 import subprocess
+import tarfile
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -50,20 +52,102 @@ def compile_all(units: dict[str, str], flags: list[str], jobs: int = 3) -> list[
         return list(pool.map(one, units.items()))
 
 
-def build(exe: Path, layers: list[recomp.Layer]) -> recomp.Translator:
+def _embed_source(files: dict[str, Path], args: list[str]) -> str:
+    """C-Datei mit eingebauten Dateien (.incbin) und Startoptionen; ohne Angaben leer."""
+    def text(s: str) -> str:
+        return '"' + "".join(chr(b) if 32 <= b < 127 and b not in b'"\\\\?' else f"\\{b:03o}" for b in s.encode()) + '"'
+
+    out = ['#include "amiga.h"']
+    rows = []
+    for i, (name, path) in enumerate(files.items()):
+        real = str(path.resolve())
+        if any(c in real for c in '"\\\n'):
+            raise PortError(f"Pfad mit Sonderzeichen: {real}")
+        out.append(f"/* {hashlib.sha256(path.read_bytes()).hexdigest()} */")   # Inhalt gehoert zum Cache-Schluessel
+        asm = f'.section .rodata\n.balign 16\nres{i}:\n.incbin "{real}"\nres{i}_end:\n.byte 0\n.previous\n'
+        out.append(f"__asm__({text(asm)}); extern const u8 res{i}[], res{i}_end[];")
+        rows.append(f"{{{text(name)}, res{i}, res{i}_end}}, ")
+    out.append(f"const Embedded embedded[] = {{{''.join(rows)}{{0, 0, 0}}}};")
+    out.append(f"const char *const embedded_args[] = {{{''.join(text(a) + ', ' for a in args)}0}};")
+    return "\n".join(out) + "\n"
+
+
+SDL_VERSION = "2.32.10"
+SDL_SHA256 = "5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165"
+
+
+def static_sdl(log=print) -> Path:
+    """Baut SDL2 einmalig als statische Bibliothek in den Cache und liefert dessen sdl2-config."""
+    root = CACHE / f"sdl2-{SDL_VERSION}"
+    config = root / "bin" / "sdl2-config"
+    if config.exists():
+        return config
+    cmake = _tool("cmake")
+    work = CACHE / f"sdl2-bau.{os.getpid()}"
+    work.mkdir(parents=True)
+    try:
+        log(f"Lade und baue SDL {SDL_VERSION} (nur beim ersten Mal) ...")
+        url = f"https://github.com/libsdl-org/SDL/releases/download/release-{SDL_VERSION}/SDL2-{SDL_VERSION}.tar.gz"
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                data = r.read()
+        except OSError as e:
+            raise PortError(f"SDL nicht ladbar: {e}") from e
+        if hashlib.sha256(data).hexdigest() != SDL_SHA256:
+            raise PortError("SDL-Archiv hat die falsche Pruefsumme")
+        (work / "sdl.tar.gz").write_bytes(data)
+        with tarfile.open(work / "sdl.tar.gz") as t:
+            t.extractall(work, filter="data")
+        for cmd in ([cmake, "-S", str(work / f"SDL2-{SDL_VERSION}"), "-B", str(work / "b"), "-DCMAKE_BUILD_TYPE=Release",
+                     "-DSDL_SHARED=OFF", "-DSDL_STATIC=ON", "-DSDL_TEST=OFF", f"-DCMAKE_INSTALL_PREFIX={root}"],
+                    [cmake, "--build", str(work / "b"), "-j", str(max(1, (os.cpu_count() or 2) // 2))],
+                    [cmake, "--install", str(work / "b")]):
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            if r.returncode:
+                raise PortError(f"SDL-Bau: {(r.stdout + r.stderr)[-3000:]}")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return config
+
+
+def bundle(disk: Path, learned: Path, exe: Path, profile: Path | None, pack: Path | None, args: list[str], log=print) -> Path:
+    """Eine einzige Programmdatei mit Diskette, Profil, Grafikpaket, Startoptionen und SDL."""
+    learn = sorted((learned / "learn").glob("*.txt"))
+    if not learn:
+        raise PortError(f"{learned}/learn enthaelt keine Messlaeufe; zuerst 'amidecomp port' ausfuehren")
+    files = {f"@/{disk.name}": disk}
+    opts = [f"@/{disk.name}"]
+    for flag, path in (("--profile", profile), ("--pack", pack)):
+        if path:
+            files[f"@/{flag[2:]}/{path.name}"] = path
+            opts += [flag, f"@/{flag[2:]}/{path.name}"]
+    for p in files.values():
+        if not p.is_file():
+            raise PortError(f"{p} fehlt")
+    sdl = static_sdl(log)
+    build(exe, recomp.load_trace("".join(p.read_text() for p in learn)), _embed_source(files, opts + args), sdl)
+    return exe
+
+
+def build(exe: Path, layers: list[recomp.Layer], embed: str | None = None, sdl_config: Path | None = None) -> recomp.Translator:
     tr = recomp.Translator()
     for lay in layers:
         tr.add(lay)
-    sdl = subprocess.run([_tool("sdl2-config"), "--cflags", "--libs"], capture_output=True, text=True, check=True).stdout.split()
+    sdl = subprocess.run([str(sdl_config), "--cflags", "--static-libs"] if sdl_config else [_tool("sdl2-config"), "--cflags", "--libs"], capture_output=True, text=True, check=True).stdout.split()
     cflags = [f for f in sdl if f[:2] in ("-I", "-D")]
     units = {n: (RUNTIME / n).read_text() for n in SOURCES}
     units["interp.c"] = m68k2c.interpreter_source()
     code = tr.source()
     units["code.c"] = code
+    units["embed.c"] = embed or _embed_source({}, [])
     exe.parent.mkdir(parents=True, exist_ok=True)
-    (exe.parent / "code.c").write_text(code)
+    if embed is None:
+        (exe.parent / "code.c").write_text(code)
     objs = compile_all(units, cflags)
-    subprocess.run([_tool("gcc", "clang"), "-o", str(exe), *map(str, objs), *[f for f in sdl if f not in cflags], "-lm"], check=True)
+    tmp = exe.with_name(f".{exe.name}.{os.getpid()}")       # ein laufendes Spiel nicht ueberschreiben
+    subprocess.run([_tool("gcc", "clang"), *(["-s"] if embed else []), "-o", str(tmp), *map(str, objs),
+                    *[f for f in sdl if f not in cflags], "-lm"], check=True)
+    tmp.replace(exe)
     return tr
 
 

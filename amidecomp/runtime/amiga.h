@@ -1,5 +1,6 @@
 #ifndef AMIGA_H
 #define AMIGA_H
+#include <stdio.h>
 #include "recomp.h"
 
 #define LINE_CYC 454            /* CPU-Takte je Rasterzeile (PAL) */
@@ -23,6 +24,11 @@ extern u8 joy[2];
 extern u8 mouse_x, mouse_y;
 void key_event(int amiga_code, int down);
 
+/* In das Programm eingebaute Dateien (amidecomp bundle); Namen beginnen mit "@/" */
+typedef struct { const char *name; const u8 *data, *end; } Embedded;
+extern const Embedded embedded[];
+extern const char *const embedded_args[];
+FILE *res_open(const char *path, const char *mode);
 int disk_insert(int drive, const char *path);
 void amiga_boot(void);
 void amiga_frame(void);          /* rechnet genau ein Halbbild */

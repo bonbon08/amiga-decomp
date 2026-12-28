@@ -387,3 +387,19 @@ int main(int n, char **v) {
     env = {**os.environ, "XDG_CONFIG_HOME": str(tmp_path / "cfg")}
     for args in ([], ["2"]):
         subprocess.run([str(tmp_path / "t"), *args], check=True, env=env)
+
+
+def test_embedded_files(tmp_path):
+    """Eingebaute Dateien und Optionen stehen unveraendert im Programm."""
+    from amidecomp import port
+    data = bytes(range(256)) * 5
+    (tmp_path / "d.bin").write_bytes(data)
+    (tmp_path / "e.c").write_text(port._embed_source({'@/Spiel "ä".adf': tmp_path / "d.bin"}, ["--hd", "4"]) + '''
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+    fwrite(embedded[0].data, 1, embedded[0].end - embedded[0].data, stdout);
+    return strcmp(embedded[0].name, "@/Spiel \\"ä\\".adf") || embedded[1].name || strcmp(embedded_args[1], "4") || embedded_args[2];
+}''')
+    subprocess.run(["gcc", "-w", f"-I{RT}", str(tmp_path / "e.c"), "-o", str(tmp_path / "e")], check=True)
+    assert subprocess.run([str(tmp_path / "e")], capture_output=True, check=True).stdout == data

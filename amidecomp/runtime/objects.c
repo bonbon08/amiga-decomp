@@ -1,13 +1,13 @@
 /* Breitbild: Figuren und Schuesse in den Seitenstreifen, dazu Eingriffe ins Spiel laut Profil.
- * Das Spiel schneidet beides am alten Bildrand ab. Die Objektliste wird deshalb beim Zeichnen mitgelesen
- * (je Bildpuffer, damit der Stand zum gezeigten Bild passt) und ausserhalb des alten Fensters nachgezeichnet.
+ * Das Spiel schneidet beides am alten Bildrand ab. Die Objektliste wird deshalb bei jedem fertigen Bild mitgelesen
+ * und ausserhalb des alten Fensters nachgezeichnet.
  * Das Grafikformat ist das der Turrican-II-Routinen; alle Adressen kommen aus dem Profil. */
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <string.h>
 #include "remaster.h"
 
-static struct { u32 list, shots, n_shots, shot_table, fine_x, fine_y, buf, buf_size, n_buf; } o;
+static struct { u32 list, shots, n_shots, shot_table, fine_x, fine_y, ready, back, origin, drawn; int left; } o;
 static struct { u32 a; int n, always; u8 old[32], neu[32]; } patch[24];
 static int n_patch, patched;
 /* Befehlsfolgen in nachgeladenem Levelcode: Adresse unbekannt, daher Suche im Bereich */
@@ -16,10 +16,9 @@ static struct { u32 a; int f; } hits[256];
 static int n_find, n_hits;
 static u32 find_lo, find_hi;
 
-typedef struct { i32 x, y; u32 desc; u8 flash, shot; } Item;
-typedef struct { Item it[128]; int n; } Items;
-static Items seen[4], shown;                 /* je Puffer gezeichnet; gerade auf dem Bildschirm */
-static int shown_frame = -1;
+typedef struct { i32 x, y; u32 desc; u8 flash, shot, full; } Item;
+typedef struct { Item it[128]; int n, x, y, ok, drawn; } Items;
+static Items next, swapped, shown;           /* fertig gezeichnet; umgeschaltet; gerade auf dem Bildschirm */
 
 static int hexbytes(const char *s, u8 *out) {
     int n = 0;
@@ -33,7 +32,8 @@ int rm_objects_profile(const char *line) {
     if (sscanf(line, "objects %x", &a) == 1) { o.list = a; return 1; }
     if (sscanf(line, "shots %x %x %x", &a, &b, &c) == 3) { o.shots = a; o.n_shots = b; o.shot_table = c; return 1; }
     if (sscanf(line, "fine %x %x", &a, &b) == 2) { o.fine_x = a; o.fine_y = b; return 1; }
-    if (sscanf(line, "buffers %x %x %x", &a, &b, &c) == 3 && b && c <= 4) { o.buf = a; o.buf_size = b; o.n_buf = c; return 1; }
+    if (sscanf(line, "frame %x %x %x", &a, &b, &c) == 3) { o.ready = a; o.back = b; o.origin = c; return 1; }
+    if (sscanf(line, "drawn %x %x", &a, &b) == 2 && a < RAM_SIZE) { o.drawn = a; o.left = (i16)b; return 1; }
     if (sscanf(line, "level %x %x", &a, &b) == 2 && a < b && b < RAM_SIZE) { find_lo = a; find_hi = b; return 1; }
     if (sscanf(line, "find %79s %79s", old, neu) == 2 && n_find < 24) {
         find[n_find].n = hexbytes(old, find[n_find].old);
@@ -94,45 +94,56 @@ void rm_patches(int on, int level) {
     }
 }
 
-static int buffer_of(u32 a) {
-    u32 i = a < o.buf || !o.buf_size ? 99 : (a - o.buf) / o.buf_size;
-    return i < o.n_buf ? (int)i : -1;
-}
-/* bei jedem Maskenblit in einen Bildpuffer; der letzte Stand vor dem Anzeigen gilt */
-void rm_objects_blit(u32 dst) {
-    int b = buffer_of(dst);
-    if (b < 0 || !o.list) return;
-    int cx, cy;
+/* Kameralage, Figuren und Schuesse so festhalten, wie das Spiel sie gerade fertig gezeichnet hat */
+static void snapshot(Items *s) {
+    int cx, cy, n = 0;
     rm_camera(&cx, &cy);
-    int dx = cx - (i16)R16(o.fine_x), dy = cy - (i16)R16(o.fine_y), n = 0;
-    u32 a = R32(o.list);
+    int dx = cx - (i16)R16(o.fine_x), dy = cy - (i16)R16(o.fine_y);
+    s->x = dx + o.origin; s->y = dy + o.origin;
+    u32 a = o.list ? R32(o.list) : 0;
     for (int k = 0; k < 64 && a && a < RAM_SIZE - 64; k++, a = R32(a)) {
         if (!R8(a + 0x1C)) continue;
         u32 t = R32(a + 0x12) + (i32)(i16)R16(a + 0xC) * 4;
         if (t >= RAM_SIZE - 4) continue;
-        seen[b].it[n++] = (Item){(i16)R16(a + 0x18) + dx, (i16)R16(a + 0x1A) + dy, R32(t), R8(a + 0x20) != 0, 0};
+        s->it[n++] = (Item){(i16)R16(a + 0x18) + dx, (i16)R16(a + 0x1A) + dy, R32(t), R8(a + 0x20) != 0, 0, o.drawn && (i16)R16(a + 0x18) < o.left};
     }
     if (o.shots) for (int k = 0, left = (i16)R16(o.n_shots); left > 0 && k < 60; k++) {
-        u32 s = o.shots + k * 8;
-        int type = (i16)R16(s);
+        u32 q = o.shots + k * 8;
+        int type = (i16)R16(q);
         if (!type) continue;
         left--;
-        seen[b].it[n++] = (Item){(i16)R16(s + 2) + dx, (i16)R16(s + 4) + dy, o.shot_table + type * 4, 0, 1};
+        s->it[n++] = (Item){(i16)R16(q + 2) + dx, (i16)R16(q + 4) + dy, o.shot_table + type * 4, 0, 1, 0};
     }
-    seen[b].n = n;
+    s->n = n; s->ok = 1;
+    /* Bei Tod und Ueberblendung zeichnet das Spiel keine Figuren mehr, behaelt aber die Liste */
+    s->drawn = !o.drawn || !patched || R8(o.drawn);
+    if (o.drawn && patched) W8(o.drawn, 0);
+    if (!s->drawn) s->n = 0;
 }
-/* Das Spiel malt oft schon in den Puffer weiter, waehrend das Bild noch laeuft: Stand bei der ersten Zeile festhalten */
-void rm_objects_show(u32 plane0) {
-    int b;
-    if (shown_frame == frame_count || (b = buffer_of(plane0)) < 0) return;
-    shown_frame = frame_count;
-    shown.n = seen[b].n;
-    memcpy(shown.it, seen[b].it, seen[b].n * sizeof *shown.it);
+/* Jede Bildzeile: Das Spiel meldet ein fertiges Bild (ready) und tauscht dann im Bildwechsel die Puffer (back).
+ * So gehoert der festgehaltene Stand immer genau zum gezeigten Bild, auch wenn das Spiel ruckelt oder pausiert. */
+void rm_objects_poll(void) {
+    static int was;
+    static u32 last;
+    if (!o.ready) return;
+    int now = R8(o.ready) != 0;
+    u32 back = R32(o.back);
+    if (now && !was) snapshot(&next);
+    if (back != last) {
+        if (!next.ok) snapshot(&next);
+        swapped = next; next.ok = 0; last = back;
+    }
+    was = now;
 }
+/* Bildanfang: Der Copper laedt die Bildadressen, bevor das Spiel umschaltet; ein Tausch wirkt also erst im naechsten Bild */
+void rm_objects_frame(void) { shown = swapped; }
+void rm_objects_forget(void) { shown.ok = swapped.ok = next.ok = 0; }
+int rm_objects_camera(int *x, int *y) { *x = shown.x; *y = shown.y; return shown.ok; }
+int rm_objects_drawn(void) { return !shown.ok || shown.drawn; }
 static int bit(u32 a, int x) { a += x / 8; return a < RAM_SIZE ? ram[a] >> (7 - (x & 7)) & 1 : 0; }
 /* ruft plot(Welt-x, Welt-y, Farbnummer) fuer jedes gesetzte Pixel im Bereich [x0, x1) */
-void rm_objects_draw(int x0, int x1, void (*plot)(int x, int y, int v)) {
-    if (shown_frame != frame_count) return;
+void rm_objects_draw(int x0, int x1, void (*plot)(int x, int y, int v, int full)) {
+    if (!shown.ok) return;
     for (int i = 0; i < shown.n; i++) {
         const Item *it = &shown.it[i];
         u32 d = it->desc;
@@ -153,7 +164,7 @@ void rm_objects_draw(int x0, int x1, void (*plot)(int x, int y, int v)) {
                 int white = it->flash && (flip ? k > 0 : k > 1);
                 v |= (white ? 1 : bit(it->shot ? data + off : data + (u32)((k * h + y) * step), x)) << p;
             }
-            if (hit) plot(it->x + x, it->y + y, v);
+            if (hit) plot(it->x + x, it->y + y, v, it->full);
         }
     }
 }

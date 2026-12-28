@@ -14,15 +14,23 @@ planes 4
 screens 5aa40 80000
 # hint: von bis bytes text - Hinweis, solange der Prozessor dort steht (Trainermenue der Apex-Fassung)
 hint 300bc 30600 203900dff004 Pfeil runter halten bis START GAME AT LEVEL 1, dann Strg oder Enter (dieses Menü hat keinen Ton)
-# Objektliste, Schuesse (Liste, Anzahl, Grafiktabelle), Feinverschiebung, Bildpuffer (Anfang, Groesse, Anzahl)
+# Objektliste, Schuesse (Liste, Anzahl, Grafiktabelle), Feinverschiebung; frame: Marke "Bild fertig", Zeiger auf den
+# verdeckten Puffer, Lage des Bildausschnitts in Objektkoordinaten
 objects 12e
 shots 9b90 3d96 42d6
 fine 18a 18c
-buffers 5b040 c000 2
+frame 248 220 20
 # Eingriffe im Breitbild: Gegner entstehen und verschwinden ausserhalb des breiteren Bildes.
 # Aktivierung ($59D4): Bereich 3 Kacheln weiter links beginnen, Fenster x -80..400 statt etwa 0..350
 code fe000 4cb80003017e57406a0270004e75
 code fe010 59416a0272005d404e75
+# Die Zeichenroutine rechnet bei x < -32 ueber und malt an falsche Stellen: dort nicht aufrufen, die Laufzeit zeichnet.
+# drawn: Merker "Figuren gezeichnet" und kleinstes x, das das Spiel selbst zeichnet
+drawn fe0fe ffe0
+code fe020 50f9000fe0fe2d7cfffefffe00624e75
+code fe030 b07c01506c08b07cffe06d024e75588f4e75
+patch 600a 2d7cfffefffe0062 4eb9000fe0204e71
+patch 60a8 b07c01506c32 4eb9000fe030
 patch 59d4 4cb80003017e 4eb9000fe000
 patch 5a46 d042 9042
 patch 5a4e d47c002c d47c0036

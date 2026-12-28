@@ -112,7 +112,6 @@ static Line lines[LINES];
 void rm_fetch(int n, u32 p0, int x0, int words, int hires, int planes, int inter) {
     Line *l = &lines[n];
     l->plane0 = p0; l->inter = inter; l->planes = planes; l->hires = hires;
-    if (rm_wide) rm_objects_show(p0);
     if (hires || !rm_shadow) return;
     for (int i = 0; i < words * 16; i++) {
         int x = x0 / 2 + i;
@@ -128,7 +127,7 @@ void rm_line(int n, const u8 *pix, const u16 *spr, const u32 *palette, int open,
 
 /* -- Paketdatei: "AMPK", Massstab, Anzahl; je Eintrag Hash, b, h, Original-RGB, HD-RGBA ----- */
 int rm_pack(const char *path) {
-    FILE *f = fopen(path, "rb");
+    FILE *f = res_open(path, "rb");
     if (!f) return 0;
     fseek(f, 0, SEEK_END);
     long size = ftell(f);
@@ -181,7 +180,7 @@ const char *rm_hint_text(void) { return tip.text; }
 int rm_hint_active(void) { return tip.n && cpu.pc >= tip.lo && cpu.pc < tip.hi && !memcmp(ram + tip.lo, tip.bytes, tip.n); }
 int rm_has_profile(void) { return prof.ok; }
 int rm_profile(const char *path) {
-    FILE *f = fopen(path, "r");
+    FILE *f = res_open(path, "r");
     char line[400], key[32], hex[96];
     if (!f) return 0;
     while (fgets(line, sizeof line, f)) {
@@ -206,7 +205,7 @@ int rm_profile(const char *path) {
     prof.ok = prof.n && prof.map_ptr && prof.tiles_ptr && prof.tile_w && prof.tile_h && prof.planes;
     return prof.ok;
 }
-static struct { u32 map, tiles; int w, h, x, y, valid; } world;
+static struct { u32 map, tiles; int w, h, x, y, valid, score; } world;
 static int world_pixel(int x, int y) {
     int tw = prof.tile_w, th = prof.tile_h;
     if (x < 0 || y < 0 || x >= world.w * tw || y >= world.h * th) return -1;
@@ -247,8 +246,17 @@ static void track(int top, int bottom, int hs, int he) {
     world.map = R32(prof.map_ptr); world.tiles = R32(prof.tiles_ptr);
     world.w = R16(prof.map_w); world.h = R16(prof.map_h);
     if (world.map >= RAM_SIZE || world.tiles >= RAM_SIZE || !world.w || !world.h || world.w * world.h > 0x10000) return;
-    int best = 0, bx = 0, by = 0;
-    for (int r = 0; r <= 8 && best < 900; r++)     /* zuerst nah an der letzten Lage */
+    int best = 0, bx = 0, by = 0, cx, cy;
+    if (rm_objects_camera(&cx, &cy)) {
+        by = cy;            /* Lage ist bekannt; nur Erschuetterungen verschieben das Bild noch */
+        for (int k = 0; k <= 16 && best < 970; k++) {
+            int dy = k & 1 ? (k + 1) / 2 : -k / 2, s = match_score(cx, cy + dy, top, bottom, hs, he);
+            if (s > best + (k ? 30 : 0)) best = s, by = cy + dy;
+        }
+        if (best >= 300 || !rm_objects_drawn()) { world.x = px = cx; world.y = py = by; world.valid = 1; world.score = best; return; }
+        best = 0;
+    }
+    for (int r = 0; r <= 8 && best < 1000; r++)     /* zuerst nah an der letzten Lage */
         for (int dy = -r; dy <= r; dy++)
             for (int dx = -r; dx <= r; dx++) {
                 if (abs(dx) != r && abs(dy) != r) continue;
@@ -287,19 +295,30 @@ void rm_set(int scale, int wide, int sky, int smooth) {
         free(rm_out);
         rm_out = o;
     }
+    if (wide && !rm_wide) rm_objects_forget();
     rm_scale = scale; rm_wide = wide; rm_sky = sky; rm_smooth = smooth;
 }
 static u32 src_px[290][460], base[290][460];
 static u8 is_bg[290][460];
 static struct { int x, y, cw, ch, y0, ptop, pbottom, x0; } at;
-static void plot_object(int wx, int wy, int v) {      /* Weltlage nach Bildlage; nur ausserhalb des alten Fensters */
+static void plot_object(int wx, int wy, int v, int full) {      /* Weltlage nach Bildlage; im alten Fenster nur, was das Spiel nicht zeichnet */
     int x = wx + at.x, y = wy + at.y;
     if (x < 0 || x >= at.cw || y < 0 || y >= at.ch) return;
     const Line *l = &lines[at.y0 + y];
     int px = x + at.x0;
     if (at.y0 + y < at.ptop || at.y0 + y >= at.pbottom || !playfield(l)) return;
-    if (px >= l->hs && px < l->he) return;
+    if (px >= l->hs && px < l->he && (!full || l->spr[px])) return;
     base[y][x] = l->pal[v]; is_bg[y][x] = 0; src_px[y][x] = 0;
+}
+/* Ueberblendung am Fensterrand: 0 Level sichtbar, 1 gemustert (Kachel wiederholen), 2 etwas anderes (schwarz) */
+static int edge_state(const Line *l, int x0, int inward, int wx, int wy) {
+    int same = 0, rep = 0;
+    for (int x = x0; x < x0 + 16; x++) {
+        int v = world_pixel(wx + x, wy);
+        same += l->spr[x] || (v < 0 ? 0 : v) == l->idx[x];
+        rep += l->idx[x] == l->idx[x + inward];
+    }
+    return same >= 12 ? 0 : rep >= 14 ? 1 : world.score >= 300 ? 0 : 2;
 }
 static int mod(int hd, int cur, int ref) {   /* Blenden und Blitze des Spiels auf die HD-Farbe uebertragen */
     if (cur == ref) return hd;
@@ -373,7 +392,8 @@ void rm_frame(void) {
 
     for (int y = 0; y < ch; y++) {
         const Line *l = &lines[y0 + y];
-        int pf = playfield(l) && world.valid;
+        int pf = playfield(l) && world.valid, fade = pf && !rm_objects_drawn(), side[2] = {0, 0};
+        if (fade) for (int k = 0; k < 2; k++) side[k] = edge_state(l, k ? l->he - 16 : l->hs, k ? -16 : 16, world.x - hs, world.y + y0 + y - ptop);
         for (int x = 0; x < cw; x++) {
             int px = x0 + x, fx = (px - FB_X0) * 2;
             u32 c = fx >= 0 && fx < FB_W ? framebuffer[y0 + y - FB_Y0][fx] : 0;
@@ -383,9 +403,12 @@ void rm_frame(void) {
             if (inside) src_px[y][x] = l->spr[px] || l->idx[px] == grad ? 0 : l->src[px];
             else if (pf && (px < l->hs || px >= l->he)) {
                 int v = world_pixel(world.x + px - hs, world.y + y0 + y - ptop);
+                int s = side[px >= l->he];
+                if (s == 1) v = l->idx[(px < l->hs ? l->hs : l->he - 16) + ((px - l->hs) % 16 + 16) % 16];
+                if (s == 2) v = -1;
                 c = v < 0 ? 0 : l->pal[v];
                 is_bg[y][x] = v == grad;
-                if (pack && v >= 0 && v != grad) src_px[y][x] = world_source(world.x + px - hs, world.y + y0 + y - ptop);
+                if (pack && !s && v >= 0 && v != grad) src_px[y][x] = world_source(world.x + px - hs, world.y + y0 + y - ptop);
             }
             base[y][x] = c;
         }

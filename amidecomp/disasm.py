@@ -56,6 +56,9 @@ class Analysis:
     tables: dict[int, tuple[int, int]] = field(default_factory=dict)  # Adresse -> (Basis, Anzahl)
     libvars: dict[int, str | None] = field(default_factory=dict)
     guessed: set[int] = field(default_factory=set)
+    calls: dict[int, tuple[str, int]] = field(default_factory=dict)  # OS-Aufruf -> (Library, Offset)
+    bcpl: bool = False
+    a4: int | None = None        # Small-Data-Basis, falls eindeutig
     os_calls: int = 0
     named_calls: int = 0
 
@@ -208,6 +211,30 @@ class Analyzer:
                 pos = s.data.find(b"\x4a\xfc", pos + 2)
         return found
 
+    def _bcpl(self) -> list[int]:
+        """BCPL-Segmente (AmigaDOS 1.x): Laenge am Anfang, am Ende rueckwaerts gelesen
+        die hoechste globale Nummer und (Nummer, Offset)-Paare bis zu einer Null."""
+        p, out = self.p, []
+        for s in p.segments:
+            n = s.initialized
+            if s.kind != "CODE" or n < 24 or not 0 < p.u32(s.base) * 4 <= n or n - p.u32(s.base) * 4 > 8:
+                continue
+            size = p.u32(s.base) * 4
+            pos, highest, found = s.base + size - 4, p.u32(s.base + size - 4), []
+            while pos - 8 > s.base:
+                off, num = p.u32(pos - 4), p.u32(pos - 8)
+                if off == 0 and found or not 0 < num <= highest or off >= size or not self.in_code(s.base + off):
+                    break
+                found.append((s.base + off, num))
+                pos -= 8
+            if found and p.u32(pos - 4) == 0:
+                self.a.bcpl = True
+                self.a.labels[s.base] = f"bcpl_{s.base:x}"
+                for addr, num in found:
+                    self.a.labels.setdefault(addr, "bcpl_start" if num == 1 else f"bcpl_global_{num}")
+                    out.append(addr)
+        return out
+
     def _functable(self, tab: int | None, lib: str) -> list[int]:
         out: list[int] = []
         if tab is None or not self.p.segment(tab):
@@ -260,7 +287,7 @@ class Analyzer:
     def run(self) -> Analysis:
         p, a = self.p, self.a
         entries = [e for e in p.entries if self.in_code(e)]
-        entries += self._romtags()
+        entries += self._romtags() + self._bcpl()
         for addr, name in p.symbols.items():
             a.labels[addr] = name
             if self.in_code(addr) and self.plausible(addr):
@@ -277,6 +304,7 @@ class Analyzer:
                     self._flow_more(g)
             if (len(a.insns), a.libvars, self.fields, self.a4) == before:
                 break
+        a.a4 = self.a4
         self._annotate()
         return a
 
@@ -287,6 +315,7 @@ class Analyzer:
         self.states: dict[int, State] = {}
         self.covered: set[int] = set()
         self.a4_values: set = set()
+        self.a4_start: int | None = None
         work = deque()
         for e in entries:
             st = dict(self.entry_state) if e in self.p.entries else self._fresh()
@@ -294,7 +323,10 @@ class Analyzer:
                 st["a6"] = ("lib", EXEC)
             work.append((e, st))
         self._drain(work)
-        self.a4 = self.a4_values.pop() if len(self.a4_values) == 1 else None
+        if self.a4_start is not None:
+            self.a4 = self.a4_start
+        else:
+            self.a4 = self.a4_values.pop() if len(self.a4_values) == 1 else None
 
     def _flow_more(self, addr: int) -> None:
         self.a.functions.add(addr)
@@ -451,6 +483,10 @@ class Analyzer:
             self._set(st, r, ("addr", ea[1]) if ea and ea[0] == "mem" else None)
             if r == "a4" and r in st:
                 self.a4_values.add(st[r][1])
+                # C-Startcode laedt die Small-Data-Basis mit einer relozierten Adresse
+                if op == 0x49F9 and i.addr + 2 in self.p.relocs and self.p.entries \
+                        and 0 <= i.addr - self.p.entries[0] < 64:
+                    self.a4_start = st[r][1]
         elif op & 0xFFF8 in (0x4E50, 0x4E58):  # LINK/UNLK
             st.pop(f"a{op & 7}", None)
         elif op & 0xFF80 == 0x4C80:  # MOVEM aus dem Speicher
@@ -594,6 +630,7 @@ class Analyzer:
                 hit = lvo_name(v[1], off)
                 if hit:
                     self.a.named_calls += 1
+                    self.a.calls[i.addr] = (v[1], off)
                     mark = " ?" if v[0] == "lib?" else ""
                     return f"{v[1].split('.')[0]}/{hit[0]}({', '.join(hit[1])}){mark}"
                 if v[0] == "lib":
@@ -690,6 +727,8 @@ def listing(a: Analysis, title: str = "") -> str:
     out.append(f"; {len(a.functions)} Funktionen, {ncode} von {total} Bytes der Code-Hunks als Code erkannt")
     out.append(f"; {a.named_calls} von {a.os_calls} OS-Aufrufen benannt")
     out += [f"; Warnung: {w}" for w in p.warnings]
+    if a.bcpl:
+        out.append("; BCPL-Programm: Aufrufe laufen ueber a5 (Aufruf) und a2 (globaler Vektor)")
     if looks_packed(p):
         out.append("; Warnung: Inhalt ist vermutlich gepackt, hier steht dann nur der Entpacker")
 

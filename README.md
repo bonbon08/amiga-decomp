@@ -24,6 +24,8 @@ amidecomp planes datei -W 320 -H 256 -d 5 --offset 0x1234 -o bild.png
 
 amidecomp disasm disk.adf -o asm    # alle Programme und den Bootblock
 amidecomp disasm --raw code.bin --base 0x40000 --entry 0x40010
+
+amidecomp decompile disk.adf -o c --only name   # Pseudo-C über Ghidra
 ```
 
 `gfx` erkennt IFF-ILBM (auch HAM, EHB, 24 Bit), PBM, Workbench-Icons und das
@@ -46,12 +48,25 @@ analysiert. Die Ausgabe ist zum Lesen gedacht und nicht auf Reassemblierung
 geprüft. `lvo.json` ist aus den FD-Dateien von
 [amitools](https://github.com/cnvogelg/amitools) erzeugt.
 
+### Pseudo-C über Ghidra
+
+Benötigt [Ghidra](https://github.com/NationalSecurityAgency/ghidra/releases)
+(getestet mit 12.2) und ein JDK ab 25. Gesucht wird in `--ghidra`,
+`GHIDRA_INSTALL_DIR`, `.tools/ghidra_*` und `/opt/ghidra`.
+
+Segmente, Funktionen, Namen, Hardware-Register und OS-Aufrufe kommen aus der
+eigenen Analyse, so steht im Ergebnis `exec_AllocMem(size, 0)` und
+`COLOR00 = 0xf00`. Der Code ist zum Lesen und Verstehen gedacht: Er lässt sich
+nicht direkt kompilieren, und Namen und Typen sind nur teilweise bekannt.
+BCPL-Programme (viele Befehle aus AmigaDOS 1.x) und handgeschriebener Assembler
+ergeben schwer lesbares C.
+
 ## Stand
 
 - [x] 1. ADF lesen (OFS/FFS, Links, Prüfsummen, Bootblock, `.adz`)
 - [x] 2. Grafik: IFF/ILBM und rohe Bitplanes nach PNG
 - [x] 3. Hunk-Loader und Disassembler
-- [ ] 4. Pseudo-C über Ghidra
+- [x] 4. Pseudo-C über Ghidra
 
 Nicht unterstützt: Long-Filename-Disketten (DOS\6, DOS\7) und Extended ADF.
 

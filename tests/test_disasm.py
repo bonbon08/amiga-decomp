@@ -104,3 +104,18 @@ def test_names():
     assert lvo_name("exec.library", 552)[0] == "OpenLibrary"
     assert lvo_name("dos.library", 30)[0] == "Open"
     assert lvo_name("graphics.library", 270)[0] == "WaitTOF"
+
+
+def test_bcpl_entries():
+    # Laenge, rts bei 4, rts bei 8, dann 0, (1, 4), (7, 8), hoechste Nummer 9
+    seg = L(10) + h("4e754e71 4e754e71") + L(0, 0, 1, 4, 7, 8, 9)
+    p, a = run(seg.hex())
+    b = p.entries[0]
+    assert a.bcpl and a.labels[b + 4] == "bcpl_start" and a.labels[b + 8] == "bcpl_global_7"
+
+
+def test_small_data_base_from_startup():
+    # start: lea daten,a4; bsr f; lea 0(pc),a4; rts    f: move.l 4(a4),d0; rts
+    p, a = run("49f9 00000000 6106 49fa 0000 4e75 202c 0004 4e75", data=bytes(4) + b"hallo\0", relocs=[(2, 1)])
+    assert a.a4 == p.segments[1].base
+    assert a.comments[p.entries[0] + 14] == '"hallo"'

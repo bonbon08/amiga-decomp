@@ -6,6 +6,7 @@
 #include <time.h>
 #include "amiga.h"
 #include "remaster.h"
+#include "state.h"
 int window_main(const char *title, int scale);
 
 static void shot(const char *dir, int n) {
@@ -58,7 +59,7 @@ int main(int argc, char **given) {
     for (int i = 1; i < argc; i++) argv[n_args + i] = given[i];
     argc += n_args;
     int frames = 0, every = 0, scale = 1;
-    const char *disk = 0, *shots = 0, *learn = 0, *wav = 0, *dump = 0, *gfx = 0;
+    const char *disk = 0, *shots = 0, *learn = 0, *wav = 0, *dump = 0, *gfx = 0, *from = 0, *to = 0, *sounds = 0;
     for (int i = 1; i < argc; i++) {
 #define ARG(n) (!strcmp(argv[i], n) && i + 1 < argc)
         if (ARG("--frames")) frames = atoi(argv[++i]);
@@ -76,7 +77,13 @@ int main(int argc, char **given) {
         else if (ARG("--dump-gfx")) { gfx = argv[++i]; rm_dump_start(); }
         else if (!strcmp(argv[i], "--wide")) rm_wide = 1;
         else if (!strcmp(argv[i], "--smooth-sky")) rm_sky = 1;
-        else if (!strcmp(argv[i], "--smooth")) rm_smooth = 1;
+        else if (!strcmp(argv[i], "--smooth")) rm_smooth = 4;
+        else if (ARG("--aa")) rm_smooth = atoi(argv[++i]);
+        else if (ARG("--autofire")) fire_rate = atoi(argv[++i]);
+        else if (ARG("--load-state")) from = argv[++i];
+        else if (ARG("--save-state")) to = argv[++i];
+        else if (!strcmp(argv[i], "--no-picture")) no_picture = 1;
+        else if (ARG("--dump-sounds")) sounds = argv[++i];
         else if (!strcmp(argv[i], "--interpret")) use_translated = 0;
         else if (!strcmp(argv[i], "--real-disk")) turbo_disk = 0;
         else if (!strcmp(argv[i], "-v")) verbose = 1;
@@ -84,10 +91,14 @@ int main(int argc, char **given) {
     }
     if (!disk || !disk_insert(0, disk)) { fprintf(stderr, "Aufruf: %s DISK.adf [Optionen]\n", argv[0]); return 1; }
     if (rm_scale < 0 || rm_scale > 6) { fprintf(stderr, "--hd 1 bis 6\n"); return 1; }
+    if (rm_smooth & (rm_smooth - 1) || rm_smooth < 0 || rm_smooth > 16 || rm_smooth == 1) { fprintf(stderr, "--aa 0, 2, 4, 8 oder 16\n"); return 1; }
+    if (fire_rate < 0 || fire_rate > 25) { fprintf(stderr, "--autofire 0 bis 25 (Schuesse je Sekunde)\n"); return 1; }
+    if (sounds) sound_dump(sounds);
     rm_init();
     recomp_init();
     if (learn) trace_start();
     amiga_boot();
+    if (from) { const char *e = state_load(from); if (e) { fprintf(stderr, "%s: %s\n", from, e); return 1; } }
     int rc = 0;
     if (!frames) rc = window_main(disk, scale);
     else {
@@ -95,18 +106,22 @@ int main(int argc, char **given) {
         u64 hash = 1469598103934665603ull;
         u32 total = 0;
         if (w) fseek(w, 44, SEEK_SET);
-        for (int f = 0, s = 0; f < frames; f++) {
+        int f0 = frame_count, s = 0;              /* nach --load-state zaehlt das Eingabeskript weiter */
+        u8 stick[2] = {0, 0};
+        for (; s < n_script && script[s].frame < f0; s++) if (script[s].kind < 2) stick[script[s].kind] = script[s].a;
+        for (int f = f0; f < f0 + frames; f++) {
             for (; s < n_script && script[s].frame <= f; s++) {
                 if (script[s].kind == 3) W8(script[s].a, script[s].b);
                 else if (script[s].kind == 2) key_event(script[s].a, script[s].b);
-                else joy[script[s].kind] = script[s].a;
+                else stick[script[s].kind] = script[s].a;
             }
+            joy[0] = stick[0]; joy[1] = fire_pulse(stick[1], fire_rate);
             amiga_frame();
             static i16 buf[8192][2];
             int n = audio_take(buf[0], 8192);
             total += n;
             if (w) fwrite(buf, 4, n, w);
-            for (int i = 0; i < FB_H * FB_W; i += 1) hash = (hash ^ framebuffer[0][i]) * 1099511628211ull;
+            if (!no_picture) for (int i = 0; i < FB_H * FB_W; i += 1) hash = (hash ^ framebuffer[0][i]) * 1099511628211ull;
             if (shots && every && f % every == 0) shot(shots, f);
         }
         if (w) {
@@ -118,6 +133,7 @@ int main(int argc, char **given) {
     }
     if (verify_every) printf("Geprueft %llu Bloecke, %llu Abweichungen\n", (unsigned long long)n_verified, (unsigned long long)n_verify_bad);
     if (gfx) rm_dump_save(gfx);
+    if (to) { const char *e = state_save(to); if (e) { fprintf(stderr, "%s: %s\n", to, e); return 1; } }
     if (learn) trace_save(learn);
     if (dump) { FILE *f = fopen(dump, "wb"); if (f) { fwrite(ram, 1, RAM_SIZE, f); fclose(f); } }
     return rc;

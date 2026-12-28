@@ -5,7 +5,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from . import decompile, disasm, emu, gfx, hunk, pack, port, turrican2, unpack, viewer
+from . import decompile, disasm, emu, gfx, hunk, pack, port, sound, turrican2, unpack, viewer
 from .adf import FS_NAMES, Adf, AdfError, safe_relpath
 
 
@@ -124,6 +124,26 @@ def cmd_gfx(a) -> int:
             count += 1
             print(f"{target}: {pic.info}")
     print(f"{count} Bilder konvertiert")
+    return 0
+
+
+def cmd_sound(a) -> int:
+    path, out = Path(a.input), Path(a.out)
+    if path.is_file() and path.suffix.lower() == ".adf":
+        disk = path.read_bytes()
+        if turrican2.detect(disk):
+            print("Turrican-II-Disk erkannt")
+            print(f"{sound.turrican(disk, out)} Klaenge und Stuecke nach {out} geschrieben")
+            return 0
+    count = 0
+    for name, data in iter_inputs(path):
+        for i, f in enumerate(sound.scan(data)):
+            base = out / (f"{name}_{f.offset:x}" if i or f.offset else name)
+            n = sound.save(f, base)
+            count += 1
+            title = f' "{f.title}"' if f.title else ""
+            print(f"{base}: {f.kind}{title}, {n} Klaenge")
+    print(f"{count} Funde")
     return 0
 
 
@@ -282,6 +302,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("-o", "--out", default="out/gfx")
     s.set_defaults(func=cmd_gfx)
 
+    s = sub.add_parser("sound", help="Musik und Klaenge (MOD, 8SVX, TFMX, Turrican II) herausholen")
+    s.add_argument("input", help="ADF, Ordner oder Einzeldatei")
+    s.add_argument("-o", "--out", default="out/sound")
+    s.set_defaults(func=cmd_sound)
+
     s = sub.add_parser("unpack", help="PowerPacker- und Imploder-Dateien entpacken")
     s.add_argument("input", help="ADF, Ordner oder Einzeldatei")
     s.add_argument("-o", "--out", default="out/unpacked")
@@ -350,7 +375,7 @@ def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
     try:
         return a.func(a)
-    except (AdfError, gfx.GfxError, hunk.HunkError, decompile.GhidraError, emu.EmuError, port.PortError, pack.PackError, OSError) as e:
+    except (AdfError, gfx.GfxError, hunk.HunkError, decompile.GhidraError, emu.EmuError, port.PortError, pack.PackError, sound.SoundError, OSError) as e:
         print(f"Fehler: {e}", file=sys.stderr)
         return 1
     except BrokenPipeError:

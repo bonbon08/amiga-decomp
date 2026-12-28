@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "ui.h"
+#include "state.h"
 
 static SDL_AudioDeviceID dev;
 static i16 mix[8192][2];
@@ -55,6 +56,18 @@ static SDL_FRect picture(SDL_Renderer *r, int tw, int th) {
 static void apply_window(SDL_Window *w) {
     if (SDL_SetWindowFullscreen(w, set.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0)) fprintf(stderr, "Vollbild: %s\n", SDL_GetError());
 }
+/* Meldung unten im Bild */
+static char toast[200];
+static int toast_left;
+static void state_action(int save) {
+    char path[1000];
+    state_path(set.slot, path, sizeof path);
+    const char *err = save ? state_save(path) : state_load(path);
+    if (err) snprintf(toast, sizeof toast, "Platz %d: %s", set.slot, err);
+    else snprintf(toast, sizeof toast, "Platz %d %s", set.slot, save ? "gespeichert" : "geladen");
+    toast_left = 100;
+    if (!save && !err && dev) SDL_ClearQueuedAudio(dev);
+}
 int window_main(const char *disk, int scale) {
     SDL_SetHint(SDL_HINT_APP_NAME, "amidecomp");
     if (SDL_Init(SDL_INIT_VIDEO)) { SDL_Log("%s", SDL_GetError()); return 1; }
@@ -90,18 +103,21 @@ int window_main(const char *disk, int scale) {
         case DO_AUDIO: audio_open(); audio_tone(); break; \
         case DO_TONE: audio_tone(); break; \
         case DO_WINDOW: apply_window(w); break; \
+        case DO_MENU: input_release(); menu_show(); if (dev) SDL_ClearQueuedAudio(dev); break; \
+        case DO_SAVE: menu_open = 0; state_action(1); input_release(); break; \
+        case DO_LOAD: menu_open = 0; input_release(); state_action(0); break; \
         } } while (0)
         while (SDL_PollEvent(&e)) {
             pads_event(&e);
             if (e.type == SDL_QUIT) run = 0;
             else if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_F11) { set.fullscreen ^= 1; apply_window(w); settings_save(); }
             else if (menu_open) { todo = menu_event(&e); DO(todo); }
-            else if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F12) { if (!e.key.repeat) { input_release(); menu_show(); if (dev) SDL_ClearQueuedAudio(dev); } }
+            else if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F12) { if (!e.key.repeat) DO(DO_MENU); }
             else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) input_key(&e.key);
             else if (e.type == SDL_MOUSEMOTION) { mouse_x += e.motion.xrel; mouse_y += e.motion.yrel; mouse_seen = 100; }
         }
         if (menu_open) { todo = menu_tick(); DO(todo); }
-        else if (input_poll()) { input_release(); menu_show(); if (dev) SDL_ClearQueuedAudio(dev); }
+        else { todo = input_poll(); DO(todo); }
         if (mouse_seen) mouse_seen--;
         SDL_ShowCursor(menu_open || mouse_seen ? SDL_ENABLE : SDL_DISABLE);
         if (!menu_open || step || !t) {       /* im Menue steht das Spiel still */
@@ -123,8 +139,9 @@ int window_main(const char *disk, int scale) {
         SDL_RenderClear(r);
         SDL_RenderCopyF(r, t, 0, &dst);
         if (menu_open) menu_draw(r);
+        else if (toast_left) { toast_left--; ui_banner(r, toast); }
         else if (hint) ui_banner(r, rm_hint_text());
-        else if (shown < 400) ui_banner(r, "Pfeile: bewegen · Strg oder Enter: Feuer · Leertaste · F11: Vollbild · F12: Einstellungen");
+        else if (shown < 400) ui_banner(r, "Pfeile: bewegen · Strg oder Enter: Feuer · Leertaste · F5/F9: Stand sichern/laden · F11: Vollbild · F12: Einstellungen");
         SDL_RenderPresent(r);
         i64 wait = (i64)(start + ++n * 20) - (i64)SDL_GetTicks64();
         if (wait > 0) SDL_Delay(wait); else if (wait < -200) start = SDL_GetTicks64(), n = 0;

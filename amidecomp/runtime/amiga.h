@@ -17,6 +17,7 @@ extern u32 framebuffer[FB_H][FB_W];
 extern int frame_count;
 extern int verbose;
 extern int turbo_disk;
+extern int no_picture;
 extern int crashed;
 
 /* Eingaben: Bits 0 hoch 1 runter 2 links 3 rechts 4 Feuer 5 zweiter Knopf */
@@ -32,6 +33,9 @@ FILE *res_open(const char *path, const char *mode);
 int disk_insert(int drive, const char *path);
 void amiga_boot(void);
 void amiga_frame(void);          /* rechnet genau ein Halbbild */
+extern int fire_rate;                        /* Dauerfeuer von der Befehlszeile, Schuesse je Sekunde */
+u8 fire_pulse(u8 stick, int rate);           /* gehaltenes Feuer (Bit 4) in Einzelschuesse zerlegen, einmal je Bild */
+void sound_dump(const char *dir);            /* alles, was Paula abspielt, als WAV ablegen */
 int audio_take(i16 *out, int max);   /* Stereo-Paare */
 
 /* Grafikeingriffe (remaster.c) */

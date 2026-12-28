@@ -36,6 +36,17 @@ LZHUF-packed PIK format of Space 1889, and ILBMs embedded in other data.
 Raw bitplanes have no header. Use `view` to find their position, width and colour
 depth; the viewer then shows the matching `planes` command.
 
+### Music and sounds
+
+```sh
+amidecomp sound disk.adf -o sounds  # modules, samples, effects
+```
+
+Recognises ProTracker modules (saved as `.mod` plus single samples), IFF 8SVX and TFMX (notes, samples), also inside
+other data. For Turrican II the game's own player plays every song and effect of the five worlds and is recorded as WAV
+(needs `unicorn`, SDL2 and gcc). For any other translated game, `--dump-sounds DIR` saves each sound while you play, and
+`--wav FILE` (with `--frames`) records the full audio.
+
 ### Unpackers
 
 ```sh
@@ -100,9 +111,11 @@ The result is a Linux program (SDL2) together with a readable `code.c`. No Kicks
   folder add to what was learned.
 
 Options of the finished program: `--frames N` (no window), `--shots DIR --every N`, `--wav FILE`,
+`--dump-sounds DIR`, `--no-picture`, `--save-state FILE`, `--load-state FILE`, `--autofire N` (shots per second),
 `--input FILE`, `--interpret`, `--verify N` (check every Nth block against the interpreter), `--real-disk`.
 
-**Controls:** arrow keys, Ctrl or Enter = fire, F11 = full screen, **F12 = settings** (Start on a controller). The
+**Controls:** arrow keys, Ctrl or Enter = fire, left Shift (controller: RB) = autofire, F5/F9 = save/load state
+(nine slots, chosen in the menu, stored in `~/.local/share/amidecomp`), F11 = full screen, **F12 = settings** (Start on a controller). The
 settings cover keyboard and controller mapping (two keys per action, one mapping per controller model), input device,
 aspect ratio, full screen, remaster options, volume and audio output. Controllers can be plugged in and removed while
 running. Settings are stored in `~/.config/amidecomp/einstellungen.txt`; the picture options there take precedence over
@@ -121,7 +134,8 @@ The translated programs also accept these options. They can be combined freely; 
 |---|---|
 | `--wide --profile amidecomp/profiles/turrican2.txt` | 16:9 showing more of the level instead of stretching |
 | `--smooth-sky` | copper colour steps become a smooth gradient |
-| `--hd N`, `--smooth` | N times the resolution, smoothed edges (2x or 4x) |
+| `--hd N` | N times the resolution |
+| `--aa N`, `--smooth` | edge smoothing 2x, 4x, 8x or 16x (`--smooth` = 4x). Finer than the resolution means soft instead of hard edges |
 | `--pack pack.bin` | your own HD graphics |
 | `--dump-gfx FILE` | record the graphics in use for a pack |
 

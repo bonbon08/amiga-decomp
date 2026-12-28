@@ -14,7 +14,7 @@ from . import m68k2c, recomp
 
 RUNTIME = Path(__file__).parent / "runtime"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "amidecomp"
-SOURCES = ["cpu.c", "recomp.c", "amiga.c", "hle.c", "main.c", "window.c", "menu.c", "input.c", "remaster.c", "objects.c"]
+SOURCES = ["cpu.c", "recomp.c", "amiga.c", "hle.c", "main.c", "window.c", "menu.c", "input.c", "remaster.c", "objects.c", "state.c"]
 
 
 class PortError(Exception):
@@ -146,7 +146,7 @@ def build(exe: Path, layers: list[recomp.Layer], embed: str | None = None, sdl_c
     objs = compile_all(units, cflags)
     tmp = exe.with_name(f".{exe.name}.{os.getpid()}")       # ein laufendes Spiel nicht ueberschreiben
     subprocess.run([_tool("gcc", "clang"), *(["-s"] if embed else []), "-o", str(tmp), *map(str, objs),
-                    *[f for f in sdl if f not in cflags], "-lm"], check=True)
+                    *[f for f in sdl if f not in cflags], "-lm", "-lpthread"], check=True)
     tmp.replace(exe)
     return tr
 

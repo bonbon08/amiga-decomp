@@ -1,6 +1,7 @@
 /* Ersatz fuer den kleinen Teil von Kickstart, den Bootbloecke und Lader brauchen. Kein ROM noetig. */
 #include <stdio.h>
 #include "amiga.h"
+#include "state.h"
 
 #define EXEC 0x0C00u
 #define FAKE 0x1C00u              /* gemeinsame Basis aller uebrigen Bibliotheken */
@@ -18,6 +19,7 @@ static void release(u32 a, u32 size) {          /* nur der jeweils letzte Block 
     for (int i = 0; i < 2; i++) if (a && a + size == heap[i].low) heap[i].low = a;
 }
 static u8 warned[1024];
+void hle_state(State *s) { ST(s, heap); }
 int crashed;                      /* Fenster startet die Diskette dann neu */
 
 static void vectors(u32 base, u32 rom) {

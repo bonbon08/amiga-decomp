@@ -1,7 +1,11 @@
+#define _GNU_SOURCE
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "remaster.h"
+#include "state.h"
+#include <unistd.h>
 
 int rm_scale, rm_wide, rm_sky, rm_smooth, rm_blitting;
 u32 *rm_shadow, *rm_out;
@@ -253,8 +257,8 @@ static int match_score(int wx, int wy, int top, int bottom, int hs, int he) {
     return all < 20 ? -1 : hit * 1000 / all;
 }
 void rm_camera(int *x, int *y) { *x = (i16)R16(prof.cam_col) * (int)prof.tile_w; *y = (i16)R16(prof.cam_row) * (int)prof.tile_h; }
+static int px, py, rest;                     /* letzte sichere Lage */
 static void track(int top, int bottom, int hs, int he) {
-    static int px, py, rest;
     world.valid = 0;
     if (!prof.ok || top < 0 || memcmp(ram + prof.match, prof.bytes, prof.n)) return;
     if (world.map != R32(prof.map_ptr) || world.tiles != R32(prof.tiles_ptr)) rm_tiles_forget();
@@ -293,6 +297,16 @@ void rm_init(void) {
     if (!rm_scale && (rm_wide || rm_sky || rm_smooth || dumping)) rm_scale = rm_smooth ? 4 : 1;
     if (pack || dumping) rm_shadow = calloc((size_t)RAM_SIZE * 8, sizeof *rm_shadow);
     if (rm_scale) rm_out = calloc((size_t)456 * 286 * rm_scale * rm_scale, sizeof *rm_out);
+}
+void rm_state(State *s) {
+    int wide = rm_wide;
+    ST(s, world); ST(s, px); ST(s, py); ST(s, rest); ST(s, wide);
+    if (s->mode == ST_LOAD && !wide) { rm_objects_forget(); rm_tiles_forget(); world.valid = 0; }
+    rm_state_tail(s);
+}
+void rm_state_loaded(void) {
+    if (rm_shadow) memset(rm_shadow, 0, (size_t)RAM_SIZE * 32);
+    if (!rm_wide && prof.ok && !memcmp(ram + prof.match, prof.bytes, prof.n)) rm_patches(0, 0);
 }
 int rm_has_pack(void) { return pack != 0; }
 /* Umschalten im laufenden Spiel; wirkt ab dem naechsten Bild */
@@ -337,20 +351,104 @@ static int mod(int hd, int cur, int ref) {   /* Blenden und Blitze des Spiels au
     int v = cur < ref ? hd * cur / ref : 255 - (255 - hd) * (255 - cur) / (256 - ref);
     return v < 0 ? 0 : v > 255 ? 255 : v;
 }
-static u32 mix(u32 a, u32 b, int t, int n) {
-    int r = ((a >> 16 & 255) * (n - t) + (b >> 16 & 255) * t) / n, g = ((a >> 8 & 255) * (n - t) + (b >> 8 & 255) * t) / n;
-    return r << 16 | g << 8 | ((a & 255) * (n - t) + (b & 255) * t) / n;
-}
-static void scale2x(const u32 *in, int w, int h, u32 *out) {
-    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
-        u32 e = in[y * w + x], b = y ? in[(y - 1) * w + x] : e, d = x ? in[y * w + x - 1] : e;
-        u32 f = x < w - 1 ? in[y * w + x + 1] : e, g = y < h - 1 ? in[(y + 1) * w + x] : e;
-        u32 *o = out + (y * 2) * w * 2 + x * 2, *q = o + w * 2;
-        int k = b != g && d != f;
-        o[0] = k && d == b ? d : e; o[1] = k && b == f ? f : e; q[0] = k && d == g ? d : e; q[1] = k && g == f ? f : e;
+/* Kantenglaettung: rm_smooth (2 bis 16) ist das Raster, auf dem Schraegen nachgezogen werden (Scale2x, mehrfach).
+ * Ist es feiner als die Ausgabe, wird gemittelt. Himmel laeuft als eigene Farbe mit, damit auch Kanten davor weich werden. */
+#define SKY 0x01000000u
+#define FW 456
+#if defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+#define FAST __attribute__((target_clones("avx2", "default"), optimize("O3")))
+#else
+#define FAST
+#endif
+static u32 flat[290][FW + 2], shade[290 * 6];
+typedef struct { u32 row[4][4][FW * 8 + 2]; int tag[4][4]; } Fine;
+static struct { int w, h, S, aa, level; } job;
+FAST static void expand(const u32 *restrict b, const u32 *restrict e, const u32 *restrict g, int w, u32 *restrict o, u32 *restrict q) {
+    for (int x = 0; x < w; x++) {
+        u32 m = e[x], d = e[x - 1], f = e[x + 1], up = b[x], dn = g[x];
+        u32 k = -(u32)((up != dn) & (d != f)), l0 = k & -(u32)(d == up), r0 = k & -(u32)(up == f), l1 = k & -(u32)(d == dn), r1 = k & -(u32)(dn == f);
+        o[2 * x] = (d & l0) | (m & ~l0); o[2 * x + 1] = (f & r0) | (m & ~r0);
+        q[2 * x] = (d & l1) | (m & ~l1); q[2 * x + 1] = (f & r1) | (m & ~r1);
     }
 }
-static void sky(int h) {                     /* Farbstufen des Coppers zu einem Verlauf glaetten */
+/* Zeile y der Stufe lev (0 = Original); nur die letzten vier Zeilen je Stufe liegen bereit */
+static const u32 *fine(Fine *f, int lev, int y) {
+    if (!lev) return flat[y] + 1;
+    int s = y & 3, src = y >> 1, w = job.w << (lev - 1), h = job.h << (lev - 1);
+    if (f->tag[lev][s] != y) {
+        const u32 *e = fine(f, lev - 1, src), *b = src ? fine(f, lev - 1, src - 1) : e, *g = src < h - 1 ? fine(f, lev - 1, src + 1) : e;
+        u32 *o = f->row[lev][s & 2] + 1, *q = f->row[lev][s | 1] + 1;
+        expand(b, e, g, w, o, q);
+        o[-1] = o[0]; q[-1] = q[0]; o[w * 2] = o[w * 2 - 1]; q[w * 2] = q[w * 2 - 1];
+        f->tag[lev][s & 2] = y & ~1; f->tag[lev][s | 1] = y | 1;
+    }
+    return f->row[lev][s] + 1;
+}
+/* letzte Verdopplung und Mittelung ueber 2x2 in einem Schritt, ohne die feinste Stufe je abzulegen */
+FAST static void gather(const u32 *restrict b, const u32 *restrict e, const u32 *restrict g, int w, u32 *restrict rb, u32 *restrict gk) {
+    for (int x = 0; x < w; x++) {
+        u32 m = e[x], d = e[x - 1], f = e[x + 1], up = b[x], dn = g[x], k = -(u32)((up != dn) & (d != f));
+        u32 dm = d ^ m, fm = f ^ m;
+        u32 p0 = m ^ (dm & k & -(u32)(d == up)), p1 = m ^ (fm & k & -(u32)(up == f)), p2 = m ^ (dm & k & -(u32)(d == dn)), p3 = m ^ (fm & k & -(u32)(dn == f));
+        rb[x] += (p0 & 0xFF00FF) + (p1 & 0xFF00FF) + (p2 & 0xFF00FF) + (p3 & 0xFF00FF);
+        gk[x] += (p0 >> 8 & 0xFF00FF) + (p1 >> 8 & 0xFF00FF) + (p2 >> 8 & 0xFF00FF) + (p3 >> 8 & 0xFF00FF);
+    }
+}
+FAST static void halve(const u32 *restrict in, int n, u32 *restrict out) { for (int x = 0; x < n; x++) out[x] = in[2 * x] + in[2 * x + 1]; }
+FAST static void settle(const u32 *restrict rb, const u32 *restrict gk, int n, int sh, u32 c, u32 *restrict o) {
+    u32 half = 1u << sh >> 1, R = c >> 16 & 255, G = c >> 8 & 255, B = c & 255;
+    for (int x = 0; x < n; x++) {
+        u32 k = gk[x] >> 16;
+        o[x] = ((rb[x] >> 16) + k * R + half) >> sh << 16 | ((gk[x] & 0xFFFF) + k * G + half) >> sh << 8 | ((rb[x] & 0xFFFF) + k * B + half) >> sh;
+    }
+}
+static void smooth_rows(Fine *f, int from, int to) {
+    static __thread u32 rb[2][FW * 8], gk[2][FW * 8];
+    int S = job.S, aa = job.aa, n = job.w * aa;
+    memset(f->tag, 0xFF, sizeof f->tag);
+    for (int y = from; y < to; y++) {
+        u32 *o = rm_out + (size_t)y * job.w * S;
+        if (aa <= S) {
+            int rep = S / aa;
+            const u32 *p = fine(f, job.level, y / rep);
+            for (int x = 0; x < n; x++) { u32 v = p[x] == SKY ? shade[y] : p[x]; for (int i = 0; i < rep; i++) *o++ = v; }
+            continue;
+        }
+        int k = aa / S / 2, cur = 0, sh = 2, lev = job.level - 1, rows = job.h << lev;
+        memset(rb[0], 0, n * 2); memset(gk[0], 0, n * 2);
+        for (int r = y * k; r < y * k + k; r++) {
+            const u32 *e = fine(f, lev, r), *b = r ? fine(f, lev, r - 1) : e, *g = r < rows - 1 ? fine(f, lev, r + 1) : e;
+            gather(b, e, g, n / 2, rb[0], gk[0]);
+        }
+        for (int m = n / 2, c = k; c > 1; c /= 2, m /= 2, cur ^= 1, sh += 2) { halve(rb[cur], m / 2, rb[!cur]); halve(gk[cur], m / 2, gk[!cur]); }
+        settle(rb[cur], gk[cur], job.w * S, sh, shade[y], o);
+    }
+}
+static Fine *fines[4];
+static int n_jobs;
+static void *smooth_part(void *a) {
+    int i = (int)(size_t)a, h = job.h * job.S;
+    smooth_rows(fines[i], h * i / n_jobs, h * (i + 1) / n_jobs);
+    return 0;
+}
+static void smooth(int w, int h) {
+    job.w = w; job.h = h; job.S = rm_scale; job.aa = 1; job.level = 0;
+    if (rm_smooth && (rm_smooth % rm_scale == 0 || rm_scale % rm_smooth == 0)) while (job.aa < rm_smooth) job.aa *= 2, job.level++;
+    for (int y = 0; y < h; y++) {
+        u32 *r = flat[y] + 1;
+        for (int x = 0; x < w; x++) r[x] = rm_sky && is_bg[y][x] ? SKY : base[y][x];
+        r[-1] = r[0]; r[w] = r[w - 1];
+    }
+    long cores = sysconf(_SC_NPROCESSORS_ONLN) * 3 / 4;
+    n_jobs = job.aa < 8 || cores < 1 ? 1 : cores > 4 ? 4 : cores;
+    for (int i = 0; i < n_jobs; i++) if (!fines[i] && !(fines[i] = malloc(sizeof(Fine)))) { if (!i) return; n_jobs = i; }
+    pthread_t t[4];
+    int on[4] = {0};
+    for (int i = 1; i < n_jobs; i++) on[i] = !pthread_create(&t[i], 0, smooth_part, (void *)(size_t)i);
+    smooth_part(0);
+    for (int i = 1; i < n_jobs; i++) if (on[i]) pthread_join(t[i], 0); else smooth_part((void *)(size_t)i);
+}
+static void sky(int h) {                     /* Farbstufen des Coppers zu einem Verlauf glaetten: Farbe je Ausgabezeile */
     static u32 col[290]; static int has[290];
     for (int y = 0; y < h; y++) { has[y] = 0; for (int x = 0; x < rm_w / rm_scale && !has[y]; x++) if (is_bg[y][x]) col[y] = base[y][x], has[y] = 1; }
     int S = rm_scale;
@@ -370,8 +468,13 @@ static void sky(int h) {                     /* Farbstufen des Coppers zu einem 
         }
         u32 v = 0;
         for (int c = 0; c < 3; c++) v |= (u32)(sum[c] / wsum + 0.5) << c * 8;
-        u32 *o = rm_out + (size_t)(y * S + s) * rm_w;
-        for (int x = 0; x < rm_w / S; x++, o += S) if (is_bg[y][x]) for (int i = 0; i < S; i++) o[i] = v;
+        shade[y * S + s] = v;
+    }
+    /* Zeilen ohne eigenen Himmel: naechste Farbe, sie faerbt dort nur Kantenanteile */
+    int seen = -1;
+    for (int y = 0; y < h; y++) {
+        if (has[y]) { if (seen < 0) for (int i = 0; i < y * S; i++) shade[i] = shade[y * S]; seen = y; }
+        else if (seen >= 0) for (int s = 0; s < S; s++) shade[y * S + s] = shade[seen * S + S - 1];
     }
 }
 void rm_frame(void) {
@@ -442,17 +545,8 @@ void rm_frame(void) {
         }
         src_px[y][x] = a->pack >= 0 && ax < (int)pack[a->pack].w && ay < (int)pack[a->pack].h ? (u32)(a->pack + 1) << POS_BITS | (ay * pack[a->pack].w + ax) : 0;
     }
-    if (rm_smooth && (S == 2 || S == 4)) {
-        static u32 flat[456 * 290], two[456 * 290 * 4];
-        for (int y = 0; y < ch; y++) memcpy(flat + y * cw, base[y], cw * 4);
-        scale2x(flat, cw, ch, S == 2 ? rm_out : two);
-        if (S == 4) scale2x(two, cw * 2, ch * 2, rm_out);
-    } else for (int y = 0; y < ch; y++) {
-        u32 *row = rm_out + (size_t)y * S * rm_w, *o = row;
-        for (int x = 0; x < cw; x++) for (int i = 0; i < S; i++) *o++ = base[y][x];
-        for (int j = 1; j < S; j++) memcpy(row + (size_t)j * rm_w, row, rm_w * 4);
-    }
     if (rm_sky) sky(ch);
+    smooth(cw, ch);
     if (pack) for (int y = 0; y < ch; y++) for (int x = 0; x < cw; x++) if (src_px[y][x]) {
         const PackItem *p = &pack[(src_px[y][x] >> POS_BITS) - 1];
         int pos = src_px[y][x] & ((1 << POS_BITS) - 1), ax = pos % p->w, ay = pos / p->w;

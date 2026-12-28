@@ -2,13 +2,15 @@
  * Kennt kein einzelnes Spiel. Genauigkeit: Rasterzeile fuer die CPU, 8 Pixel fuer den Copper. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include "amiga.h"
 #include "remaster.h"
+#include "state.h"
 
 Cpu cpu;
 u16 custom[256];
 u32 framebuffer[FB_H][FB_W];
-int frame_count, verbose, turbo_disk = 1;
+int frame_count, verbose, turbo_disk = 1, no_picture;
 u8 joy[2], mouse_x, mouse_y;
 
 enum { DMACONR = 0x002, VPOSR = 0x004, DSKPTH = 0x020, DSKLEN = 0x024, BLTCON0 = 0x040, BLTCON1 = 0x042,
@@ -94,7 +96,8 @@ static void tod_tick(int n) {
 /* -- Tastatur --------------------------------------------------------- */
 static u8 keys[32];
 static int key_r, key_w, key_wait;
-void key_event(int code, int down) { keys[key_w++ & 31] = code | (down ? 0 : 0x80); }
+static u8 key_held[128];
+void key_event(int code, int down) { key_held[code & 127] = down != 0; keys[key_w++ & 31] = code | (down ? 0 : 0x80); }
 static void key_poll(void) {
     if (key_wait) { key_wait--; return; }
     if (key_r == key_w) return;
@@ -111,6 +114,8 @@ static int dsk_armed, dsk_left, dsk_synced;
 static u64 dsk_done, dsk_pos_time;
 static u8 track[TRACK_BYTES];
 static int track_key = -1;
+static u64 disk_id;
+u64 disk_hash(void) { return disk_id; }
 
 int disk_insert(int n, const char *path) {
     FILE *f = res_open(path, "rb");
@@ -120,6 +125,7 @@ int disk_insert(int n, const char *path) {
     drive[n].size = fread(drive[n].data, 1, 0x200000, f);
     drive[n].change = 1;
     track_key = -1;
+    if (!n) disk_id = fnv(drive[n].data, drive[n].size, FNV);
     fclose(f);
     return drive[n].size >= 901120;
 }
@@ -339,7 +345,31 @@ static void blit(u16 size) {
 static struct { u32 pt; u16 len, dat; int left, half, on; double phase; i8 out; } aud[4];
 static i16 abuf[8192][2];
 static int afill;
-static double afrac;
+static double afrac, lp[2];
+/* Mitschnitt: jeder Klang einmal, benannt nach seinem Inhalt */
+static const char *snd_dir;
+static u64 snd_seen[4096];
+static int snd_new[4], n_snd;
+static u32 snd_pt[4], snd_len[4];
+void sound_dump(const char *dir) { snd_dir = dir; mkdir(dir, 0755); }
+static void sound_save(int n) {
+    int per = REG(AUD0 + n * 16 + 6), i = 0;
+    u32 pt = snd_pt[n] & (RAM_SIZE - 2), len = snd_len[n] * 2;
+    snd_new[n] = 0;
+    if (len < 64 || pt + len > RAM_SIZE || per < 113 || !(REG(AUD0 + n * 16 + 8) & 127)) return;
+    u64 h = fnv(ram + pt, len, FNV);
+    while (i < n_snd && snd_seen[i] != h) i++;
+    if (i < n_snd || n_snd == 4096) return;
+    snd_seen[n_snd++] = h;
+    char path[600];
+    snprintf(path, sizeof path, "%s/%04d_%016llx.wav", snd_dir, n_snd, (unsigned long long)h);
+    FILE *f = fopen(path, "wb");
+    if (!f) { perror(path); return; }
+    u32 rate = 3546895 / per, w[11] = {0x46464952, 36 + len, 0x45564157, 0x20746D66, 16, 0x00010001, rate, rate, 0x00080001, 0x61746164, len};
+    fwrite(w, 4, 11, f);
+    for (u32 k = 0; k < len; k++) fputc(ram[pt + k] ^ 0x80, f);
+    fclose(f);
+}
 static void aud_reload(int n) {
     int r = AUD0 + n * 16;
     aud[n].pt = PTR(r); aud[n].len = REG(r + 4);
@@ -348,7 +378,7 @@ static void aud_reload(int n) {
 static void aud_dma(void) {
     for (int n = 0; n < 4; n++) {
         int on = DMA(n);
-        if (on && !aud[n].on) { aud_reload(n); aud[n].half = 0; aud[n].phase = 0; aud[n].left = 1; }
+        if (on && !aud[n].on) { aud_reload(n); aud[n].half = 0; aud[n].phase = 0; aud[n].left = 1; snd_new[n] = 1; snd_pt[n] = aud[n].pt; snd_len[n] = aud[n].len; }
         if (!on && aud[n].on) aud[n].left = 0;
         aud[n].on = on;
     }
@@ -374,8 +404,8 @@ static void aud_next(int n) {      /* naechstes 8-Bit-Sample */
 }
 static void audio_line(void) {
     const double step = 3546895.0 / AUDIO_RATE;
-    static double lp[2];
     afrac += LINE_CYC / 2.0;
+    if (snd_dir) for (int n = 0; n < 4; n++) if (snd_new[n] && REG(AUD0 + n * 16 + 8) & 127) sound_save(n);
     while (afrac >= step) {
         afrac -= step;
         double mix[2] = {0, 0};
@@ -587,6 +617,11 @@ static void begin_line(void) {
     int vs = REG(DIWSTRT) >> 8, ve = REG(DIWSTOP) >> 8;
     if (!(ve & 0x80)) ve |= 0x100;
     diw_open = vpos >= vs && vpos < ve;
+    if (no_picture) {                /* nur Ton: Copper rechnet weiter, gezeichnet wird nichts */
+        fetched = 1; drawn = 1 << 20;
+        copper_line(); audio_line(); tod_tick(1);
+        return;
+    }
     memset(pix, 0, sizeof pix);
     memset(sprbuf, 0, sizeof sprbuf);
     drawn = FB_X0 - 32; fetched = 0; ham = palette[0];
@@ -782,8 +817,19 @@ static void run_until(u64 end) {
         cpu.cyc = cpu.debt = 0;
     }
 }
+static u64 clock;
+void amiga_state(State *s) {
+    ST(s, custom); ST(s, cia); ST(s, keys); ST(s, key_held); ST(s, key_r); ST(s, key_w); ST(s, key_wait);
+    ST(s, slice_end); ST(s, line_start); ST(s, clock); ST(s, vpos); ST(s, frame_count); ST(s, blit_done);
+    for (int i = 0; i < 4; i++) { ST(s, drive[i].cyl); ST(s, drive[i].motor); ST(s, drive[i].change); }
+    ST(s, dsk_armed); ST(s, dsk_left); ST(s, dsk_synced); ST(s, dsk_done); ST(s, dsk_pos_time);
+    ST(s, aud); ST(s, afrac); ST(s, lp); ST(s, palette); ST(s, spr); ST(s, cop);
+}
+void amiga_state_loaded(void) {
+    track_key = -1; afill = 0;
+    for (int c = 0; c < 128; c++) if (key_held[c]) key_event(c, 0);     /* beim Sichern gehaltene Tasten loslassen */
+}
 void amiga_frame(void) {
-    static u64 clock;
     if (rm_wide) rm_objects_frame();
     for (vpos = 0; vpos < LINES; vpos++) {
         line_start = clock;

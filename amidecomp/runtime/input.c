@@ -4,10 +4,11 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "ui.h"
+#include "state.h"
 
 const char *action_name[A_N] = {"Hoch / Springen", "Runter", "Links", "Rechts", "Feuer", "Zweiter Knopf", "Amiga: Leertaste", "Amiga: Escape",
-                                "Amiga: Return", "Linke Maustaste", "Dieses Menü"};
-static const char *action_id[A_N] = {"hoch", "runter", "links", "rechts", "feuer", "feuer2", "leer", "escape", "return", "maus", "menue"};
+                                "Amiga: Return", "Linke Maustaste", "Dauerfeuer (halten)", "Stand speichern", "Stand laden", "Dieses Menü"};
+static const char *action_id[A_N] = {"hoch", "runter", "links", "rechts", "feuer", "feuer2", "leer", "escape", "return", "maus", "dauerfeuer", "sichern", "laden", "menue"};
 Settings set;
 Pad pads[8];
 int n_pads;
@@ -19,7 +20,7 @@ static u64 latched;                          /* Aktionen, die seit dem letzten B
 /* -- Belegungen -------------------------------------------------------- */
 void keys_default(void) {
     static const int d[A_N][2] = {{SDL_SCANCODE_UP}, {SDL_SCANCODE_DOWN}, {SDL_SCANCODE_LEFT}, {SDL_SCANCODE_RIGHT},
-        {SDL_SCANCODE_LCTRL, SDL_SCANCODE_RETURN}, {SDL_SCANCODE_LALT}, {SDL_SCANCODE_SPACE}, {SDL_SCANCODE_ESCAPE}, {SDL_SCANCODE_KP_ENTER}, {0}, {0}};
+        {SDL_SCANCODE_LCTRL, SDL_SCANCODE_RETURN}, {SDL_SCANCODE_LALT}, {SDL_SCANCODE_SPACE}, {SDL_SCANCODE_ESCAPE}, {SDL_SCANCODE_KP_ENTER}, {0}, {SDL_SCANCODE_LSHIFT}, {SDL_SCANCODE_F5}, {SDL_SCANCODE_F9}, {0}};
     for (int a = 0; a < A_N; a++) for (int s = 0; s < 2; s++) set.key[a][s] = (Bind){d[a][s] ? B_KEY : B_NONE, d[a][s]};
 }
 void pad_default(PadMap *m) {
@@ -30,11 +31,11 @@ void pad_default(PadMap *m) {
         P(i, 0, m->raw ? B_HAT : B_BUTTON, m->raw ? i : SDL_CONTROLLER_BUTTON_DPAD_UP + i);
         P(i, 1, B_AXIS, axis[i]);
     }
-    if (m->raw) { P(A_FIRE, 0, B_BUTTON, 0); P(A_SPACE, 0, B_BUTTON, 1); P(A_FIRE2, 0, B_BUTTON, 2); P(A_MENU, 0, B_BUTTON, 9); return; }
+    if (m->raw) { P(A_FIRE, 0, B_BUTTON, 0); P(A_SPACE, 0, B_BUTTON, 1); P(A_FIRE2, 0, B_BUTTON, 2); P(A_MENU, 0, B_BUTTON, 9); P(A_AUTO, 0, B_BUTTON, 5); return; }
     P(A_FIRE, 0, B_BUTTON, SDL_CONTROLLER_BUTTON_A); P(A_FIRE, 1, B_BUTTON, SDL_CONTROLLER_BUTTON_X);
     P(A_SPACE, 0, B_BUTTON, SDL_CONTROLLER_BUTTON_B); P(A_FIRE2, 0, B_BUTTON, SDL_CONTROLLER_BUTTON_Y);
     P(A_ESC, 0, B_BUTTON, SDL_CONTROLLER_BUTTON_BACK); P(A_MENU, 0, B_BUTTON, SDL_CONTROLLER_BUTTON_START);
-    P(A_MENU, 1, B_BUTTON, SDL_CONTROLLER_BUTTON_GUIDE);
+    P(A_MENU, 1, B_BUTTON, SDL_CONTROLLER_BUTTON_GUIDE); P(A_AUTO, 0, B_BUTTON, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
 }
 void bind_set(Bind t[A_N][2], int action, int slot, Bind b) {
     if (b.kind) for (int a = 0; a < A_N; a++) for (int s = 0; s < 2; s++)     /* nichts doppelt belegen */
@@ -71,6 +72,13 @@ static PadMap *map_for(const char *guid, int raw) {
     return m;
 }
 
+/* Dateien aus aelteren Versionen kennen neue Aktionen nicht: deren Vorgabe weicht einer schon vergebenen Taste */
+static void yield(Bind t[A_N][2], int action, Bind b) {
+    static const int fresh[] = {A_AUTO, A_SAVE, A_LOAD};
+    for (int i = 0; i < 3; i++) for (int s = 0; s < 2; s++)
+        if (fresh[i] != action && b.kind && t[fresh[i]][s].kind == b.kind && t[fresh[i]][s].id == b.id) t[fresh[i]][s] = (Bind){0};
+}
+
 /* -- Einstellungsdatei ------------------------------------------------- */
 static void config_path(char *out, int max) {
     const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
@@ -84,11 +92,11 @@ static void config_path(char *out, int max) {
 static struct { const char *name; int *v, lo, hi; } numbers[] = {
     {"vollbild", &set.fullscreen, 0, 1}, {"seitenverhaeltnis", &set.aspect, 0, ASPECT_N - 1}, {"ganzzahlig", &set.integer, 0, 1},
     {"lautstaerke", &set.volume, 0, 100}, {"port1", &set.port1, 0, 1}, {"eingabe", &set.source, 0, 2}, {"breitbild", &set.wide, -1, 1},
-    {"verlauf", &set.sky, -1, 1}, {"glaetten", &set.smooth, -1, 1}, {"hd", &set.scale, -1, 4}};
+    {"verlauf", &set.sky, -1, 1}, {"glaetten", &set.smooth, -1, 16}, {"dauerfeuer", &set.autofire, 0, 3}, {"platz", &set.slot, 1, SLOTS}, {"hd", &set.scale, -1, 4}};
 #define N_NUMBERS (int)(sizeof numbers / sizeof *numbers)
 void settings_load(void) {
     char path[512], line[300], a[40], guid[40];
-    set = (Settings){.volume = 100, .wide = -1, .sky = -1, .smooth = -1, .scale = -1};
+    set = (Settings){.volume = 100, .slot = 1, .wide = -1, .sky = -1, .smooth = -1, .scale = -1};
     keys_default();
     config_path(path, sizeof path);
     FILE *f = fopen(path, "r");
@@ -100,14 +108,15 @@ void settings_load(void) {
         if (!strncmp(line, "controller ", 11)) { snprintf(set.guid, sizeof set.guid, "%.39s", line + 11); continue; }
         if (!strncmp(line, "controllername ", 15)) { snprintf(set.pad_name, sizeof set.pad_name, "%.79s", line + 15); continue; }
         if (sscanf(line, "taste %39s %d %d %d", a, &s, &k, &i) == 4 && (s & ~1) == 0) {
-            for (int n = 0; n < A_N; n++) if (!strcmp(a, action_id[n]) && i >= 0 && i < SDL_NUM_SCANCODES) set.key[n][s] = (Bind){k == B_KEY ? B_KEY : B_NONE, i};
+            for (int n = 0; n < A_N; n++) if (!strcmp(a, action_id[n]) && i >= 0 && i < SDL_NUM_SCANCODES) { set.key[n][s] = (Bind){k == B_KEY ? B_KEY : B_NONE, i}; yield(set.key, n, set.key[n][s]); }
         } else if (sscanf(line, "pad %39s %d %39s %d %d %d", guid, &raw, a, &s, &k, &i) == 6 && (s & ~1) == 0) {
             PadMap *m = map_for(guid, !!raw);
-            for (int n = 0; n < A_N; n++) if (!strcmp(a, action_id[n]) && k >= 0 && k != B_KEY && k <= B_HAT && i >= 0 && i < 256) m->b[n][s] = (Bind){k, i};
+            for (int n = 0; n < A_N; n++) if (!strcmp(a, action_id[n]) && k >= 0 && k != B_KEY && k <= B_HAT && i >= 0 && i < 256) { m->b[n][s] = (Bind){k, i}; yield(m->b, n, m->b[n][s]); }
         } else if (sscanf(line, "%39s %d", a, &v) == 2)
             for (int n = 0; n < N_NUMBERS; n++) if (!strcmp(a, numbers[n].name) && v >= numbers[n].lo && v <= numbers[n].hi) *numbers[n].v = v;
     }
     fclose(f);
+    if (set.smooth == 1 || (set.smooth > 0 && set.smooth & (set.smooth - 1))) set.smooth = 4;   /* frueher nur an/aus */
 }
 void settings_save(void) {
     char path[512], tmp[520];
@@ -192,6 +201,16 @@ int pad_nav(void) {
     return v;
 }
 
+/* -- Dauerfeuer --------------------------------------------------------- */
+const int fire_rates[4] = {0, 5, 8, 12};
+int fire_rate;
+u8 fire_pulse(u8 stick, int rate) {
+    static int held;
+    if (!(stick & 16) || rate <= 0) { held = 0; return stick; }
+    int period = 50 / rate < 2 ? 2 : 50 / rate;
+    return held++ % period < (period + 1) / 2 ? stick : stick & ~16;    /* erster Schuss sofort */
+}
+
 /* -- Spiel ------------------------------------------------------------- */
 static int amiga_key(SDL_Scancode s) {
     static const u8 az[26] = {0x20, 0x35, 0x33, 0x22, 0x12, 0x23, 0x24, 0x25, 0x17, 0x26, 0x27, 0x28, 0x37,
@@ -223,7 +242,7 @@ void input_key(const SDL_KeyboardEvent *k) {
 void input_release(void) {
     for (int c = 0; c < 128; c++) if (key_down[c]) send_key(c, 0);
     memset(act_down, 0, sizeof act_down);
-    joy[0] = joy[1] = 0;
+    joy[0] = joy[1] = fire_pulse(0, 0);
     latched = 0;
     swallow = 1;
 }
@@ -231,7 +250,7 @@ int input_poll(void) {
     static const int code[A_N] = {[A_SPACE] = 0x40, [A_ESC] = 0x45, [A_RETURN] = 0x44};
     const u8 *k = SDL_GetKeyboardState(0);
     u8 now_down[A_N] = {0};
-    int any = 0, menu = 0;
+    int any = 0, todo = DO_NOTHING;
     if (keyboard_used()) for (int a = 0; a < A_N; a++) for (int s = 0; s < 2; s++) if (set.key[a][s].kind && k[set.key[a][s].id]) now_down[a] = 1;
     for (int p = 0; p < n_pads; p++) for (int a = 0; a < A_N; a++) for (int s = 0; s < 2; s++)
         if ((used(&pads[p]) || a == A_MENU) && bound(&pads[p], pads[p].map->b[a][s])) now_down[a] = 1, last_pad = p;
@@ -240,13 +259,18 @@ int input_poll(void) {
     if (swallow) { if (any || mouse) return 0; swallow = 0; }
     for (int a = 0; a < A_N; a++) now_down[a] |= latched >> a & 1;
     latched = 0;
-    menu = now_down[A_MENU] && !act_down[A_MENU];
+#define PRESSED(a) (now_down[a] && !act_down[a])
+    if (PRESSED(A_LOAD)) todo = DO_LOAD;
+    if (PRESSED(A_SAVE)) todo = DO_SAVE;
+    if (PRESSED(A_MENU)) todo = DO_MENU;
     for (int a = 0; a < A_N; a++) if (code[a] && now_down[a] != act_down[a]) send_key(code[a], now_down[a]);
     memcpy(act_down, now_down, sizeof act_down);
     u8 j = 0;
     for (int a = A_UP; a <= A_FIRE2; a++) j |= now_down[a] << a;
-    joy[!set.port1] = j;
+    int rate = set.autofire ? fire_rates[set.autofire] : fire_rate;
+    if (now_down[A_AUTO]) j |= 16, rate = rate ? rate : fire_rates[2];
+    joy[!set.port1] = fire_pulse(j, rate);
     joy[set.port1] = 0;
     if (mouse || now_down[A_MOUSE]) joy[0] |= 16;
-    return menu;
+    return todo;
 }

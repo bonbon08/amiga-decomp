@@ -37,7 +37,8 @@ Measured with random players whose inputs were never used for learning, four to 
 | Turrican 2 AGA | up to about 11,000 of around 800 million |
 
 This is no guarantee: going further than the recording runs can reach code that was never in memory before. The interpreter runs it, and you will
-not notice while playing. More recording runs translate that code too.
+not notice while playing. More recording runs translate that code too. Record with the same options and with the picture on (no `--no-picture`): the
+widescreen profile changes code of the game. The figures exclude the cracked Turrican II disk after "GAME OVER": a file is missing on it and the game hangs there. The original carries on.
 
 ## What to expect
 

@@ -37,7 +37,8 @@ Gemessen mit Zufallsspielern, deren Eingaben beim Lernen nie vorkamen, vier bis 
 | Turrican 2 AGA | bis etwa 11.000 von rund 800 Millionen |
 
 Das ist keine Garantie: Wer weiter kommt als die Messläufe, kann auf Code treffen, der noch nie im Speicher lag. Den führt der Interpreter aus, im Spiel
-merkt man davon nichts. Weitere Messläufe übersetzen auch ihn.
+merkt man davon nichts. Weitere Messläufe übersetzen auch ihn. Gelernt werden sollte mit denselben Optionen und mit Bild (ohne `--no-picture`): Das Breitbildprofil ändert
+Code des Spiels. Ausgenommen ist die gecrackte Turrican-II-Diskette nach „GAME OVER“: Ihr fehlt eine Datei, und das Spiel bleibt dort hängen. Das Original läuft weiter.
 
 ## Was zu erwarten ist
 

@@ -1,0 +1,73 @@
+# Translating games to C
+
+[Deutsch](GAMES.md) | **English** · [Back to the README](../README.en.md)
+
+```sh
+amidecomp port game.adf -o out/port --play        # play it yourself, learn from that, then translate
+amidecomp port game.adf --input run.txt --frames 5000   # without a window, using an input script
+```
+
+The result is a Linux program (SDL2) together with a readable `code.c`. No Kickstart is needed.
+
+- **Translator** (`m68k2c.py`, `recomp.py`): each 68000 instruction is described once. Both the
+  translated code and an interpreter are generated from that description.
+- **Generic runtime** (`runtime/`): copper, bitplanes, sprites, blitter, Paula, CIA, disk drive (MFM) and a
+  small replacement for the exec calls used by boot blocks. It contains no code for individual games.
+- **No special case for loaded or self-modifying code:** translated blocks are only valid while memory holds
+  exactly the bytes they were made from. Otherwise the interpreter takes over.
+- **Learning:** a recording run logs which instructions were executed. Further runs with the same output
+  folder add to what was learned.
+
+Options of the finished program: `--frames N` (no window), `--shots DIR --every N`, `--wav FILE`,
+`--dump-sounds DIR`, `--no-picture`, `--save-state FILE`, `--load-state FILE`, `--autofire N` (shots per second),
+`--input FILE`, `--interpret`, `--verify N` (check every Nth block against the interpreter), `--real-disk`.
+
+**Controls:** arrow keys, Ctrl or Enter = fire, left Shift (controller: RB) = autofire, F5/F9 = save/load state
+(nine slots, chosen in the menu, stored in `~/.local/share/amidecomp`), F11 = full screen, **F12 = settings** (Start on a controller). The
+settings cover keyboard and controller mapping (two keys per action, one mapping per controller model), input device,
+aspect ratio, full screen, remaster options, volume and audio output. Controllers can be plugged in and removed while
+running. Settings are stored in `~/.config/amidecomp/einstellungen.txt`; the picture options there take precedence over
+the command line.
+
+Limits: disks that need AmigaDOS or Workbench do not run. OCS/PAL, 1 MB chip RAM, CPU timing accurate to raster lines,
+no collision registers. Disk writes are only acknowledged, not stored.
+
+## Several disks and originals
+
+```sh
+amidecomp port disk1.adf disk2.adf -o out/port --play     # the first four go into DF0 to DF3
+amidecomp flux original.scp -o disks                      # convert a SuperCard Pro dump to ADF
+```
+
+If a game wants a disk in DF0, swap it in the F12 menu under "Diskette in DF0" (the menu is in German). In an input script, use
+`FRAME disk NUMBER 0`. Up to twelve disks are possible.
+
+`flux` uses the cleanest revolution of each track. Tracks in AmigaDOS format become sectors, all others are kept bit by bit
+(`UAE-1ADF`, which other emulators read as well). Bit timing is not stored; protections that measure it will fail.
+
+## Input scripts
+
+One line per event: `FRAME joy1 BITS`, `FRAME key CODE 1|0`, `FRAME disk NUMBER 0`. Fifty frames are one second.
+Joystick bits: 1 up, 2 down, 4 left, 8 right, 16 fire, 32 second button; `joy0` is the mouse port. Key codes are those of the Amiga.
+
+## Everything in one file
+
+```sh
+amidecomp bundle game.adf --learned out/port -o game \
+    --profile amidecomp/profiles/turrican2.txt --options='--wide --smooth-sky --hd 4 --smooth'
+./game                     # needs no disk, no profile and no installed SDL
+```
+
+`--learned` is the output folder of `amidecomp port`. `--pack pack.bin` adds a graphics pack. SDL is downloaded the first time
+(fixed checksum) and built statically, which requires `cmake`. Options given at start add to or override the built-in ones. The
+file runs on Linux systems whose glibc is at least as new as that of the build machine. It contains the game itself and must
+therefore not be passed on.
+
+## AGA games
+
+```sh
+amidecomp aga disk1.adf disk2.adf disk3.adf -o game      # one program file, disks in DF0 to DF3
+```
+
+This recreates an Amiga 1200 with 68020, 2 MB chip and 8 MB fast RAM, 8 bitplanes and 24-bit colours. It runs in the
+interpreter, without translation to C and without the remaster options. Tested with Turrican 2 AGA 1.20 (all five worlds).

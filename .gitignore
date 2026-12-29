@@ -10,3 +10,5 @@ out/
 *.ipf
 *.dms
 *.hdf
+*.scp
+*.rom

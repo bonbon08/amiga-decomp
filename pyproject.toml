@@ -1,11 +1,16 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "amidecomp"
 version = "0.1.0"
-description = "Amiga-ADF-Images lesen, Grafik konvertieren, 68000-Code disassemblieren und dekompilieren"
+description = "Amiga-Disketten zerlegen und Spiele von 68000 nach C uebersetzen"
+readme = "README.md"
+license = "GPL-3.0-or-later AND BSD-2-Clause AND Bitstream-Vera"
+license-files = ["LICENSE", "THIRD-PARTY.md", "LICENSES/*"]
+authors = [{ name = "bonbon08" }]
+keywords = ["amiga", "68000", "decompiler", "adf"]
 requires-python = ">=3.11"
 dependencies = ["capstone>=5", "pillow>=10"]
 

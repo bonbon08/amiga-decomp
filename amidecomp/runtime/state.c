@@ -4,10 +4,11 @@
 #include <sys/stat.h>
 #include <time.h>
 #include "amiga.h"
+#include "dos.h"
 #include "remaster.h"
 #include "state.h"
 
-#define VERSION 1
+#define VERSION (1u | (u32)dos_on << 8)          /* mit AmigaDOS-Ersatz ist der Zustand laenger */
 typedef struct { char magic[8]; u32 version, size; u64 disk, patches, check; } Head;
 
 void st(State *s, void *p, size_t n) {
@@ -28,6 +29,7 @@ static size_t all(State *s) {
 const char *state_save(const char *path) {
     char tmp[1100];
     if (crashed) return "Das Spiel ist abgestürzt";
+    amiga_before_save();
     State s = {ST_SIZE};
     Head h = {"AMISTAND", VERSION, all(&s), disk_hash(), rm_patch_hash()};
     s.buf = malloc(h.size);
@@ -48,12 +50,13 @@ const char *state_save(const char *path) {
 const char *state_load(const char *path) {
     Head h;
     State s = {ST_SIZE};
-    size_t want = all(&s);
+    size_t want = 0;
+    int dos_was = dos_on;
     const char *err = 0;
     FILE *f = fopen(path, "rb");
     if (!f) return "Platz ist leer";
     if (fread(&h, sizeof h, 1, f) != 1 || memcmp(h.magic, "AMISTAND", 8)) err = "Kein Speicherstand";
-    else if (h.version != VERSION || h.size != want) err = "Von einer anderen Programmversion";
+    else if (dos_on = h.version >> 8 & 1, want = all(&s), h.version != VERSION || h.size != want) err = "Von einer anderen Programmversion";
     else if (h.disk != disk_hash()) err = "Gehört zu einer anderen Diskette";
     else if (!(s.buf = malloc(want))) err = "Kein Speicher frei";
     else if (fread(s.buf, want, 1, f) != 1 || fnv(s.buf, want, FNV) != h.check) err = "Datei ist beschädigt";
@@ -67,9 +70,11 @@ const char *state_load(const char *path) {
         rm_state_loaded();
         amiga_state_loaded();
     }
+    if (err) dos_on = dos_was;
     free(s.buf);
     return err;
 }
+void mkdir_quiet(const char *path) { mkdir(path, 0755); }
 void state_path(int slot, char *out, int max) {
     const char *x = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
     char dir[900];

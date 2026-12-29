@@ -6,6 +6,7 @@
 #include "amiga.h"
 #include "remaster.h"
 #include "state.h"
+#include "dos.h"
 
 Cpu cpu;
 u16 custom[256];
@@ -35,6 +36,7 @@ u64 now(void) { return slice_end - (i64)(cpu.cyc + cpu.debt); }
 
 /* -- Interrupts ------------------------------------------------------- */
 static const u8 LEVEL[14] = {1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6};
+static u64 vblank_at;
 static int irq_level(void) {
     u16 p = REG(INTENA) & REG(INTREQ) & 0x3FFF;
     if (!(REG(INTENA) & 0x4000)) return 0;
@@ -197,6 +199,16 @@ int disk_read(int n, u32 off, u8 *dst, u32 len) {
     }
     return 1;
 }
+int disk_sector(int k, u32 n, u8 *dst) {
+    if (k < 0 || k >= n_disks) return 0;
+    if (!disk[k].ext) { if ((n + 1) * 512 > disk[k].size) return 0; memcpy(dst, disk[k].data + n * 512, 512); return 1; }
+    __typeof__(drive[0]) was = drive[0];
+    drive[0].data = disk[k].data; drive[0].size = disk[k].size; drive[0].ext = disk[k].ext;
+    int ok = disk_read(0, n * 512, dst, 512);
+    drive[0] = was;
+    return ok;
+}
+int disk_in_drive(int n) { return n < 4 && n < n_disks ? in_drive[n] : -1; }
 static void put_mfm(u8 *out, const u8 *in, int n, u8 *prev) { /* ungerade, dann gerade Bits */
     for (int half = 0; half < 2; half++)
         for (int i = 0; i < n; i++) {
@@ -299,16 +311,26 @@ static u8 ciaa_pra(void) {
     if (joy[1] & 16) v &= ~128;
     return (v & ~cia[0].ddra) | (cia[0].pra & cia[0].ddra);
 }
+/* Die Woerter kommen nach und nach an: manche Lader lesen waehrend der Uebertragung mit und brechen sie ab */
+static struct { u16 w; u32 at; } feed[0x4000];
+static int feed_n, feed_put;
+static u32 feed_dst;
+static u64 feed_since;
+static void disk_feed(u64 t) {
+    while (feed_put < feed_n && feed_since + feed[feed_put].at <= t) { W16(feed_dst & (CHIP_SIZE - 2), feed[feed_put++].w); feed_dst += 2; }
+}
+void amiga_before_save(void) { disk_feed(~0ull); }
 /* Bitgenaue Spur: Paula richtet sich an jeder Marke neu aus */
 static void raw_dma(int words) {
     int sync = REG(ADKCON) & 0x400, on = !sync, n = 0;
     u32 p = disk_pos(), from = p, dst = PTR(DSKPTH), wait = 0, sh = 0;
     u64 used = 0;
+    feed_dst = dst; feed_since = now();
     while (words) {
         sh = (sh << 1 | raw_at(p)) & 0xFFFF;
         if (++p == raw_bits) p = 0;
         used++;
-        if (on && ++n == 16) { W16(dst & (CHIP_SIZE - 2), sh); dst += 2; n = 0; words--; }
+        if (on && ++n == 16) { feed[feed_n].w = sh; feed[feed_n++].at = used * (turbo_disk ? 2 : RAW_BIT); dst += 2; n = 0; words--; }
         if (sync && sh == REG(DSKSYNC) && used >= 16) { if (!on) { on = 1; irq_raise(12); } n = 0; }
         if (!on && ++wait > raw_bits + 16) { dsk_done = 0; return; }       /* Marke fehlt: DMA beginnt nie */
     }
@@ -331,9 +353,11 @@ static u16 raw_dskbytr(void) {
     return s;
 }
 static void disk_start(u16 v) {
-    if (!(v & 0x8000)) { disk_abort(); dsk_armed = 0; dsk_done = 0; return; }
+    disk_feed(now());
+    if (!(v & 0x8000)) { disk_abort(); dsk_armed = 0; dsk_done = 0; feed_n = feed_put = 0; return; }
     if (!dsk_armed) { dsk_armed = 1; return; }
     dsk_armed = 0;
+    feed_n = feed_put = 0;
     int words = v & 0x3FFF, d = selected();
     int cost = turbo_disk ? 24 : 16 * RAW_BIT;
     dsk_done = now() + (u64)words * cost + 200;
@@ -353,8 +377,9 @@ static void disk_start(u16 v) {
         dsk_done += (u64)i * cost;
         irq_raise(12);
     }
+    feed_dst = dst; feed_since = dsk_done - 200 - (u64)words * cost;
     for (int i = 0; i < words; i++) {
-        W16(dst & (CHIP_SIZE - 2), track[p] << 8 | track[p + 1]);
+        feed[feed_n].w = track[p] << 8 | track[p + 1]; feed[feed_n++].at = (i + 1) * cost;
         dst += 2;
         p = (p + 2) % track_len;
     }
@@ -796,7 +821,7 @@ static void sprites_line(void) {
 
 static void begin_line(void) {
     if (vpos == 0) {
-        irq_raise(5);
+        irq_raise(5); vblank_at = line_start;
         cop.pc = PTR(COP1LC); cop.run = 1; cop.wait = 0;
         tod_tick(0);
         key_poll();
@@ -1001,7 +1026,10 @@ static void run_until(u64 end) {
         if (blit_done > t && blit_done < stop) stop = blit_done;
         if (dsk_done > t && dsk_done < stop) stop = dsk_done;
         int lvl = irq_level();
-        if (lvl > cpu.imask || lvl == 7) {
+        /* Unter AmigaDOS fragen Spiele den Bildwechsel auch direkt in INTREQ ab: der Interrupt kommt erst einen Moment spaeter */
+        int soon = dos_on && lvl == 3 && REG(INTREQ) & 0x20 && t < vblank_at + 60;
+        if (soon) { if (vblank_at + 60 < stop) stop = vblank_at + 60; }
+        else if (lvl > cpu.imask || lvl == 7) {
             u8 old = lvl;
             exception(&cpu, 24 + lvl);
             cpu.imask = old;
@@ -1016,6 +1044,7 @@ static void run_until(u64 end) {
         slice_end = t; cpu.cyc = cpu.debt = 0;
         cia_sync();
         if (blit_done && t >= blit_done) { blit_done = 0; irq_raise(6); }
+        if (feed_put < feed_n) disk_feed(t);
         if (dsk_done && t >= dsk_done) { dsk_done = 0; irq_raise(1); }
         cpu.cyc = cpu.debt = 0;
     }
@@ -1041,7 +1070,7 @@ void amiga_state(State *s) {
     }
 }
 void amiga_state_loaded(void) {
-    track_key = -1; afill = 0;
+    track_key = -1; afill = 0; feed_n = feed_put = 0;
     for (int c = 0; c < 128; c++) if (key_held[c]) key_event(c, 0);     /* beim Sichern gehaltene Tasten loslassen */
 }
 void amiga_frame(void) {
@@ -1057,6 +1086,7 @@ void amiga_frame(void) {
     vpos = 0;
     if (frame_count % 10 == 0) for (int i = 0; i < 4; i++) if (drive[i].motor) cia_irq(1, 4);
     if (rm_scale) rm_frame();
+    if (dos_on) dos_picture();
     frame_count++;
 }
 void amiga_boot(void) {

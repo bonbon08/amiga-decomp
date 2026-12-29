@@ -48,5 +48,7 @@ u64 now(void);
 int hle_call(Cpu *c);
 void hle_boot(void);
 int disk_read(int drive, u32 off, u8 *dst, u32 len);
+int disk_sector(int k, u32 n, u8 *dst);      /* Sektor n der Diskette k, gleich in welchem Laufwerk */
+int disk_in_drive(int n);                    /* -1: leer */
 void irq_raise(int bit);
 #endif

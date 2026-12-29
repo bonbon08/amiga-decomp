@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include "amiga.h"
 #include "state.h"
+#include "dos.h"
 
 #define EXEC 0x0C00u
 #define FAKE 0x1C00u              /* gemeinsame Basis aller uebrigen Bibliotheken */
@@ -12,11 +13,11 @@
 #define BOOT_STACK 0x4000u
 /* Freispeicher: oberes Halbmegabyte zuerst, wie bei einem A500 mit Erweiterung */
 static struct { u32 low, high; } heap[2];
-#if AGA
+#define FAST_AT (AGA ? CHIP_SIZE : 0x80000u)
 /* Groessere Programme geben laufend Speicher zurueck: Freiliste, nach Adresse sortiert, Nachbarn verschmolzen */
 static struct { u32 at, size; } gap[4096];
 static int n_gap;
-static void gap_free(u32 a, u32 size) {
+void gap_free(u32 a, u32 size) {
     size = (size + (a & 7) + 7) & ~7u; a &= ~7u;
     if (!size) return;
     int i = 0;
@@ -32,11 +33,11 @@ static void gap_free(u32 a, u32 size) {
         memmove(gap + i + 1, gap + i + 2, (--n_gap - i - 1) * sizeof *gap);
     }
 }
-static u32 gap_alloc(u32 size, u32 type) {           /* 2 Chip, 4 Fast, sonst erst Fast */
+u32 gap_alloc(u32 size, u32 type) {           /* 2 Chip, 4 Fast, sonst erst Fast */
     size = (size + 7) & ~7u;
     if (!size) return 0;
     for (int chip = type & 2 ? 1 : 0; chip <= (type & 4 ? 0 : 1); chip++)
-        for (int i = 0; i < n_gap; i++) if ((gap[i].at < CHIP_SIZE) == chip && gap[i].size >= size) {
+        for (int i = 0; i < n_gap; i++) if ((gap[i].at < FAST_AT) == chip && gap[i].size >= size) {
             u32 a = gap[i].at;
             gap[i].at += size; gap[i].size -= size;
             if (!gap[i].size) memmove(gap + i, gap + i + 1, (--n_gap - i) * sizeof *gap);
@@ -44,16 +45,25 @@ static u32 gap_alloc(u32 size, u32 type) {           /* 2 Chip, 4 Fast, sonst er
         }
     return 0;
 }
-static u32 gap_avail(u32 type) {
+u32 gap_avail(u32 type) {
     u32 sum = 0, max = 0;
     for (int i = 0; i < n_gap; i++) {
-        if ((type & 2 && gap[i].at >= CHIP_SIZE) || (type & 4 && gap[i].at < CHIP_SIZE)) continue;
+        if ((type & 2 && gap[i].at >= FAST_AT) || (type & 4 && gap[i].at < FAST_AT)) continue;
         sum += gap[i].size;
         if (gap[i].size > max) max = gap[i].size;
     }
     return type & 0x20000 ? max : sum;
 }
-#endif
+int gap_at(u32 a, u32 size) {                        /* bestimmten Bereich belegen */
+    size = (size + (a & 7) + 7) & ~7u; a &= ~7u;
+    for (int i = 0; i < n_gap; i++) if (gap[i].at <= a && a + size <= gap[i].at + gap[i].size) {
+        u32 at = gap[i].at, end = at + gap[i].size;
+        memmove(gap + i, gap + i + 1, (--n_gap - i) * sizeof *gap);
+        gap_free(at, a - at); gap_free(a + size, end - a - size);
+        return 1;
+    }
+    return 0;
+}
 static u32 alloc(u32 size, u32 type) {   /* 4: Fast-RAM, das ist hier die Erweiterung ab $80000 */
     size = (size + 7) & ~7u;
     for (int i = 0; i < (type & 4 ? 1 : 2); i++) if (size && heap[i].low + size <= heap[i].high) { heap[i].low += size; return heap[i].low - size; }
@@ -63,12 +73,11 @@ static void release(u32 a, u32 size) {          /* nur der jeweils letzte Block 
     size = (size + 7) & ~7u;
     for (int i = 0; i < 2; i++) if (a && a + size == heap[i].low) heap[i].low = a;
 }
-static u8 warned[1024];
+static u8 warned[8 * 512];
 void hle_state(State *s) {
     ST(s, heap);
-#if AGA
-    ST(s, gap); ST(s, n_gap);
-#endif
+    if (AGA || dos_on) { ST(s, gap); ST(s, n_gap); }
+    if (dos_on) dos_state(s);
 }
 int crashed;                      /* Fenster startet die Diskette dann neu */
 
@@ -85,7 +94,7 @@ void hle_boot(void) {
     n_gap = 0;
     gap_free(BOOT_STACK, 0x6C000 - 0x100); gap_free(0x80000, CHIP_SIZE - 0x80000 - 0x1000); gap_free(CHIP_SIZE, RAM_SIZE - CHIP_SIZE - 0x1000);
 #endif
-    crashed = 0;
+    crashed = 0; dos_on = 0;
     /* Standard-Ausnahmevektoren: sofort zurueckkehren */
     for (int i = 2; i < 64; i++) W32(i * 4, ROM + 0x8000 + i * 8);
     vectors(EXEC, ROM); vectors(FAKE, ROM + 0x1000);
@@ -128,6 +137,7 @@ int hle_call(Cpu *c) {
     u32 id = c->pc - ROM, *d = c->d, *a = c->a;
     if (id >= 0x8000 && id < 0x9000) {          /* unbehandelter Vektor */
         int v = (id - 0x8000) / 8;
+        if (dos_on && v >= 25 && v <= 31) return dos_interrupt(c, v - 24);
         if (v >= 25 && v <= 31) {
             static const u16 m[8] = {0, 7, 8, 0x70, 0x780, 0x1800, 0x2000, 0};
             hw_write(0xDFF09C, m[v - 24], 2);
@@ -143,7 +153,17 @@ int hle_call(Cpu *c) {
         c->cyc -= 60;
         return 1;
     }
-    if (id == 0x9000 && !d[0] && a[0] && a[0] < RAM_SIZE) {   /* Bootblock nennt in a0 die Startadresse */
+    if (dos_on && id >= 0x9100 && dos_trap(c, id)) return 1;
+    if (id == 0x9010 && !dos_on) {               /* RomTag der dos.library: ab hier uebernimmt der AmigaDOS-Ersatz */
+        n_gap = 0;
+        gap_free(BOOT_STACK, 0x80000 - BOOT_STACK - 0x100); gap_free(0x80000, CHIP_SIZE - 0x80000 - 0x1000);
+#if AGA
+        gap_free(CHIP_SIZE, RAM_SIZE - CHIP_SIZE - 0x1000);
+#endif
+        dos_boot(c);
+        return 1;
+    }
+    if (id == 0x9000 && !d[0] && (a[0] && a[0] < RAM_SIZE || a[0] == ROM + 0x9010)) {   /* Bootblock nennt in a0 die Startadresse */
         a[7] -= 4; W32(a[7], ROM + 0x9008);
         c->pc = a[0];
         return 1;
@@ -151,6 +171,12 @@ int hle_call(Cpu *c) {
     if (id >= 0x9000) { fprintf(stderr, "Bootcode ist zurueckgekehrt (d0=%x a0=%x)\n", d[0], a[0]); c->stopped = 1; c->cyc = 0; return 1; }
     int lib = id >> 12, n = (id & 0xFFF) / 8, off = n * 6;
     c->cyc -= 200;
+    if (dos_on) {
+        u32 res;
+        int how = lib ? dos_call(c, lib, off, id, &res) : dos_exec(c, off, id, &res);
+        if (how == 2) return 1;
+        if (how) { d[0] = res; c->pc = R32(a[7]); a[7] += 4; return 1; }
+    }
     if (!lib && off == 30) {                    /* Supervisor(a5) */
         u16 sr = c->s << 13 | c->imask << 8;
         u32 ret = R32(a[7]);
@@ -164,6 +190,12 @@ int hle_call(Cpu *c) {
     }
     u32 r = 0;
     if (!lib) switch (off) {
+        case 96: {                              /* FindResident: nur die dos.library */
+            static const char name[] = "dos.library";
+            int i = 0;
+            while (i < 12 && R8(a[1] + i) == (u8)name[i]) i++;
+            if (i == 12) { W16(0x2700, 0x4AFC); W32(0x2700 + 22, ROM + 0x9010); r = 0x2700; }
+            break; }
         case 120: hw_write(0xDFF09A, 0x4000, 2); r = d[0]; break;
         case 126: hw_write(0xDFF09A, 0xC000, 2); r = d[0]; break;
         case 132: case 138: r = d[0]; break;
@@ -194,7 +226,7 @@ int hle_call(Cpu *c) {
             break; }
 #endif
         case 294: r = a[1] ? 0 : 0x2600; break; /* FindTask: nur der eigene Task */
-        case 288: break;                        /* RemTask */
+        case 414: case 288: break;                        /* RemTask */
         case 408: case 552: case 498: r = FAKE; break;
         case 444: W32(a[1] + 0x14, FAKE); break;
         case 456: case 462: case 474: r = do_io(a[1]); break;
@@ -204,7 +236,7 @@ int hle_call(Cpu *c) {
         default: goto unknown;
     } else {
 unknown:
-        if (n < 512 && !warned[lib * 512 + n]) { warned[lib * 512 + n] = 1; fprintf(stderr, "%s -%d nicht nachgebildet, liefert 0\n", lib ? "Bibliothek" : "exec", off); }
+        if (n < 512 && !warned[lib * 512 + n]) { warned[lib * 512 + n] = 1; fprintf(stderr, "%s -%d nicht nachgebildet, liefert 0 (von %x)\n", lib == 2 ? "dos" : lib == 3 ? "graphics" : lib == 4 ? "intuition" : lib ? "Bibliothek" : "exec", off, R32(a[7])); }
     }
     d[0] = r;
     c->pc = R32(a[7]); a[7] += 4;

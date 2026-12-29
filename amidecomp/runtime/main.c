@@ -39,7 +39,7 @@ static void load_script(const char *path) {
         int fr, a, b = 0;
         if (sscanf(line, "%d %15s %i %i", &fr, what, &a, &b) < 3) continue;
         script[n_script].frame = fr; script[n_script].a = a; script[n_script].b = b;
-        script[n_script++].kind = !strcmp(what, "disk") ? 4 : !strcmp(what, "poke") ? 3 : !strcmp(what, "key") ? 2 : !strcmp(what, "joy0") ? 0 : 1;
+        script[n_script++].kind = !strcmp(what, "disk") ? 4 : !strcmp(what, "mouse") ? 5 : !strcmp(what, "poke") ? 3 : !strcmp(what, "key") ? 2 : !strcmp(what, "joy0") ? 0 : 1;
     }
     fclose(f);
 }
@@ -115,6 +115,7 @@ int main(int argc, char **given) {
                 if (script[s].kind == 4) disk_swap(script[s].a - 1);
                 else if (script[s].kind == 3) W8(script[s].a, script[s].b);
                 else if (script[s].kind == 2) key_event(script[s].a, script[s].b);
+                else if (script[s].kind == 5) { mouse_x += script[s].a; mouse_y += script[s].b; }
                 else stick[script[s].kind] = script[s].a;
             }
             joy[0] = stick[0]; joy[1] = fire_pulse(stick[1], fire_rate);

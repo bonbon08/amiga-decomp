@@ -12,6 +12,7 @@ void st(State *s, void *p, size_t n);
 u64 fnv(const void *p, size_t n, u64 h);
 void amiga_state(State *s);
 void amiga_state_loaded(void);
+void amiga_before_save(void);
 void hle_state(State *s);
 void rm_objects_state(State *s);
 void rm_state(State *s);

@@ -16,8 +16,6 @@ void rm_init(void);
 void rm_set(int scale, int wide, int sky, int smooth);
 int rm_has_profile(void);
 int rm_has_pack(void);
-int rm_hint_active(void);
-const char *rm_hint_text(void);
 void rm_clear(u32 a, int size);
 void rm_blit_begin(u16 c0, int desc, int as, int bs, int w, int h, u32 a, int am, u32 b, int bm);
 void rm_blit_word(u32 d, int x, int y, u16 av, u16 bv, u16 cv, u32 a, u32 aold, u32 b, u32 bold, u32 c);

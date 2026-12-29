@@ -1,0 +1,7 @@
+# Lotus Esprit Turbo Challenge (1 Diskette)
+name Lotus Esprit Turbo Challenge
+disk b0de0bf429ec1cdb
+input joystick
+players 2
+info Feuer (Strg, Enter oder Controller): weiter. Zu zweit: zweiten Controller anstecken oder F12, "Spieler gleichzeitig: 2".
+nowide Die Straße wird Zeile für Zeile für genau 320 Pixel berechnet; seitlich ist nichts gezeichnet.

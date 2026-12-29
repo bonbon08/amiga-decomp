@@ -1,0 +1,9 @@
+# Pinball Dreams (2 Disketten; das Spiel findet die zweite im zweiten Laufwerk)
+name Pinball Dreams
+disk 346b3b60f4fcde73
+input keys
+nodisks
+info F1 bis F4: Tisch. Umschalttasten: Flipper. Pfeil runter: Feder spannen. Leertaste: anstoßen. Reihum bis 8 Spieler (F1 bis F8).
+nowide Der Tisch ist genau 320 Pixel breit; gerollt wird nur nach oben und unten.
+press 6045c 60466 0839000600bfe001 maus 250
+hint 6045c 60466 0839000600bfe001 Vorspann: geht gleich von selbst weiter (oder linke Maustaste)

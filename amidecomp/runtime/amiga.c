@@ -7,12 +7,13 @@
 #include "remaster.h"
 #include "state.h"
 #include "dos.h"
+#include "profile.h"
 
 Cpu cpu;
 u16 custom[256];
 u32 framebuffer[FB_H][FB_W];
 int frame_count, verbose, turbo_disk = 1, no_picture;
-u8 joy[2], mouse_x, mouse_y;
+u8 joy[4], mouse_x, mouse_y, mouse2_x, mouse2_y, mouse2_on;
 
 enum { DMACONR = 0x002, VPOSR = 0x004, DSKPTH = 0x020, DSKLEN = 0x024, BLTCON0 = 0x040, BLTCON1 = 0x042,
        BLTAFWM = 0x044, BLTALWM = 0x046, BLTCPT = 0x048, BLTBPT = 0x04C, BLTAPT = 0x050, BLTDPT = 0x054,
@@ -115,10 +116,12 @@ static void key_poll(void) {
 #define TRACK_MAX 16384
 #define DISK_MAX 0x280000
 #define DISKS 12
+#define TRACKS 168
 /* ext 1: "UAE--ADF" mit 160 Spuren; Marke 0 = Sektoren wie im ADF, sonst rohe MFM-Daten nach der Marke
    ext 2: "UAE-1ADF"; je Spur Sektoren oder bitgenaue MFM-Daten */
 static struct { u8 *data; u32 size; int ext; char name[64]; } disk[DISKS];
 static struct { u8 *data; u32 size; int cyl, motor, change, ext; } drive[4];
+static int blank;                        /* Nummer der Spielstanddiskette, 0: keine */
 static int n_disks, in_drive[4];         /* welche Diskette wo liegt */
 static int dsk_armed, dsk_synced;
 static int dsk_pos;                      /* Bitstelle unter dem Kopf zur Zeit dsk_pos_time */
@@ -128,6 +131,8 @@ static u32 track_len = TRACK_BYTES;
 static u32 raw_bits;                     /* Laenge einer bitgenauen Spur, sonst 0 */
 static u32 raw_seen, raw_shift, raw_count, raw_byte;      /* DSKBYTR: bis hierhin gelesen, Schieberegister */
 static int track_key = -1;
+static int loading;                      /* Bilder seit der letzten Uebertragung, abwaerts gezaehlt */
+int save_failed;
 static u64 disk_id;
 u64 disk_hash(void) { return disk_id; }
 
@@ -154,6 +159,11 @@ static u32 track_at(int n, int t, u32 *off, u16 *sync, u32 *len) {
     if (*off >= drive[n].size) return 0;
     return drive[n].size - *off < *len ? drive[n].size - *off : *len;
 }
+/* Vom Spiel beschriebene Spuren. Sektoren stehen gleich im Abbild (nur im Speicher), eigene Formate bitgenau in over */
+static struct { u8 *bits; u32 n; } over[DISKS][TRACKS];
+static u8 changed[DISKS][TRACKS];
+static u64 disk_own[DISKS];              /* Kennung des unveraenderten Abbilds */
+static int save_wait;                    /* Bilder bis zum Ablegen; laeuft nach jedem Schreiben neu an */
 static void drive_load(int n, int k) {
     in_drive[n] = k;
     drive[n].data = disk[k].data; drive[n].size = disk[k].size; drive[n].ext = disk[k].ext;
@@ -173,9 +183,34 @@ int disk_insert(const char *path) {
     if (!disk[k].ext && disk[k].size < 901120) { free(disk[k].data); return 0; }
     const char *name = strrchr(path, '/');
     snprintf(disk[k].name, sizeof disk[k].name, "%s", name ? name + 1 : path);
-    if (!k) disk_id = fnv(disk[k].data, disk[k].size, FNV);
+    disk_own[k] = fnv(disk[k].data, disk[k].size, FNV);
+    if (!k) disk_id = disk_own[k];
     n_disks++;
     if (k < 4) drive_load(k, k);
+    return 1;
+}
+/* Leere, formatierte Diskette fuer Spielstaende; liegt in keinem Laufwerk, bis ein Profil sie einlegt */
+static void put32(u8 *p, u32 v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
+static u32 block_sum(const u8 *b) { u32 s = 0; for (int i = 0; i < 128; i++) s -= be32(b + i * 4); return s; }
+static void format(u8 *d, const char *name) {       /* leere AmigaDOS-Diskette: Hauptverzeichnis und Belegungsplan */
+    u8 *root = d + 880 * 512, *map = root + 512;
+    memcpy(d, "DOS", 4);
+    put32(root, 2); put32(root + 12, 72); put32(root + 0x138, ~0u); put32(root + 0x13C, 881);
+    root[0x1B0] = strlen(name); memcpy(root + 0x1B1, name, strlen(name));
+    put32(root + 0x1FC, 1);
+    put32(root + 20, block_sum(root));
+    for (int b = 2; b < 1760; b++) if (b != 880 && b != 881) { u8 *w = map + 4 + (b - 2) / 32 * 4; put32(w, be32(w) | 1u << (b - 2) % 32); }
+    put32(map, block_sum(map));
+}
+int disk_blank(void) {
+    if (n_disks == DISKS || !n_disks) return 0;
+    int k = n_disks;
+    if (!(disk[k].data = calloc(1, DISK_MAX))) return 0;
+    disk[k].size = 901120; disk[k].ext = 0;
+    snprintf(disk[k].name, sizeof disk[k].name, "Spielstände");
+    format(disk[k].data, "Save");
+    disk_own[k] = 1;
+    n_disks++; blank = k;
     return 1;
 }
 int disk_count(void) { return n_disks; }
@@ -184,12 +219,12 @@ const char *disk_name(int k) { return disk[k].name; }
 void disk_swap(int k) {                  /* Diskette k nach DF0; lag sie in einem anderen Laufwerk, wird getauscht */
     if (k < 0 || k >= n_disks || k == in_drive[0]) return;
     int old = in_drive[0];
-    for (int i = 1; i < 4 && i < n_disks; i++) if (in_drive[i] == k) drive_load(i, old);
+    for (int i = 1; i < 4 && i < n_disks - !!blank; i++) if (in_drive[i] == k) drive_load(i, old);
     drive_load(0, k);
 }
-static void disks_reset(void) { for (int i = 0; i < 4 && i < n_disks; i++) if (in_drive[i] != i) drive_load(i, i); }
+static void disks_reset(void) { for (int i = 0; i < 4 && i < n_disks - !!blank; i++) if (in_drive[i] != i) drive_load(i, i); }
 int disk_read(int n, u32 off, u8 *dst, u32 len) {
-    if (!drive[n].data) return 0;
+    if (n < 0 || n > 3 || !drive[n].data) return 0;
     while (len) {
         u32 at, size, in = off % 5632, part = 5632 - in < len ? 5632 - in : len;
         u16 sync;
@@ -208,7 +243,83 @@ int disk_sector(int k, u32 n, u8 *dst) {
     drive[0] = was;
     return ok;
 }
-int disk_in_drive(int n) { return n < 4 && n < n_disks ? in_drive[n] : -1; }
+/* -- Beschriebene Disketten ablegen: <Datenordner>/<Kennung>/diskette<n>.dat -------
+   "AMISPUR1", Kennung des Abbilds, dann je Spur: Nummer, Bits (0: 11 Sektoren zu 512 Bytes), Daten */
+static void save_path(int k, char *out, int max) {
+    char dir[1000];
+    state_path(1, dir, sizeof dir);
+    *strrchr(dir, '/') = 0;
+    snprintf(out, max, "%s/diskette%d.dat", dir, k + 1);
+}
+static int track_place(int k, int t, u32 *at) {     /* Spur mit AmigaDOS-Sektoren im Abbild? */
+    __typeof__(drive[0]) was = drive[0];
+    u32 size; u16 sync;
+    drive[0].data = disk[k].data; drive[0].size = disk[k].size; drive[0].ext = disk[k].ext;
+    int ok = track_at(0, t, at, &sync, &size) >= 5632 && !sync;
+    drive[0] = was;
+    return ok;
+}
+void disk_flush(void) {
+    save_wait = 0;
+    for (int k = 0; k < n_disks; k++) {
+        char path[1100], tmp[1110];
+        int any = 0;
+        for (int t = 0; t < TRACKS; t++) any |= changed[k][t] & 2;
+        if (!any) continue;
+        save_path(k, path, sizeof path);
+        snprintf(tmp, sizeof tmp, "%s.neu", path);
+        FILE *f = fopen(tmp, "wb");
+        int ok = f && fwrite("AMISPUR1", 8, 1, f) == 1 && fwrite(&disk_own[k], 8, 1, f) == 1;
+        for (int t = 0; ok && t < TRACKS; t++) if (changed[k][t]) {
+            u32 head[2] = {t, over[k][t].n}, at = 0;
+            const u8 *from = over[k][t].bits;
+            if (!from) { if (!track_place(k, t, &at)) continue; from = disk[k].data + at; }
+            ok = fwrite(head, 8, 1, f) == 1 && fwrite(from, head[1] ? (head[1] + 7) / 8 : 5632, 1, f) == 1;
+        }
+        if (f && fclose(f)) ok = 0;
+        if (ok && rename(tmp, path)) ok = 0;
+        if (!ok) { perror(path); if (f) remove(tmp); save_failed = 1; }
+        else for (int t = 0; t < TRACKS; t++) if (changed[k][t]) changed[k][t] = 1;
+    }
+}
+static void disk_restore(void) {
+    for (int k = 0; k < n_disks; k++) {
+        char path[1100], magic[8];
+        u64 id;
+        u32 head[2], at;
+        save_path(k, path, sizeof path);
+        FILE *f = fopen(path, "rb");
+        if (!f) continue;
+        if (fread(magic, 8, 1, f) != 1 || memcmp(magic, "AMISPUR1", 8) || fread(&id, 8, 1, f) != 1 || id != disk_own[k]) { fclose(f); continue; }
+        while (fread(head, 8, 1, f) == 1 && head[0] < TRACKS && head[1] <= TRACK_MAX * 8) {
+            int t = head[0];
+            u8 *buf = calloc(1, TRACK_MAX);
+            if (!buf || fread(buf, head[1] ? (head[1] + 7) / 8 : 5632, 1, f) != 1) { free(buf); break; }
+            if (head[1]) { free(over[k][t].bits); over[k][t].bits = buf; over[k][t].n = head[1]; changed[k][t] = 1; }
+            else { if (track_place(k, t, &at)) { memcpy(disk[k].data + at, buf, 5632); changed[k][t] = 1; } free(buf); }
+        }
+        fclose(f);
+    }
+    track_key = -1;
+}
+int disk_written(void) {
+    for (int k = 0; k < n_disks; k++) for (int t = 0; t < TRACKS; t++) if (changed[k][t]) return 1;
+    return 0;
+}
+static void touched(int k, int t) { changed[k][t] = 2; save_wait = 25; track_key = -1; }
+int disk_write(int n, u32 off, const u8 *src, u32 len) {
+    if (n < 0 || n > 3 || !drive[n].data || off & 511 || len & 511) return 0;
+    int k = in_drive[n];
+    for (; len; off += 512, src += 512, len -= 512) {
+        u32 at, t = off / 5632;
+        if (t >= TRACKS || !track_place(k, t, &at)) return 0;
+        memcpy(disk[k].data + at + off % 5632, src, 512);
+        free(over[k][t].bits); over[k][t].bits = 0; over[k][t].n = 0;
+        touched(k, t);
+    }
+    return 1;
+}
+int disk_in_drive(int n) { return n < 4 && n < n_disks - !!blank ? in_drive[n] : -1; }
 static void put_mfm(u8 *out, const u8 *in, int n, u8 *prev) { /* ungerade, dann gerade Bits */
     for (int half = 0; half < 2; half++)
         for (int i = 0; i < n; i++) {
@@ -285,6 +396,11 @@ static void build_track(int n, int t) {
     track_len = TRACK_BYTES;
     raw_bits = 0;
     if (!drive[n].data) return;
+    if (t < TRACKS && over[in_drive[n]][t].bits) {
+        raw_bits = over[in_drive[n]][t].n; dens_n = 0;
+        memcpy(track, over[in_drive[n]][t].bits, (raw_bits + 7) / 8);
+        return;
+    }
     u32 at, size;
     u16 sync;
     u32 have = track_at(n, t, &at, &sync, &size);
@@ -351,8 +467,8 @@ static u8 ciaa_pra(void) {
         if (!drive[d].cyl) v &= ~16;
         if ((drive[d].motor || d) && drive[d].data) v &= ~32;       /* DF1 bis DF3 melden bei stehendem Motor ihre Kennung */
     }
-    if (joy[0] & 16) v &= ~64;
-    if (joy[1] & 16) v &= ~128;
+    if ((joy[0] | auto_joy[0]) & 16) v &= ~64;
+    if ((joy[1] | auto_joy[1]) & 16) v &= ~128;
     return (v & ~cia[0].ddra) | (cia[0].pra & cia[0].ddra);
 }
 /* Die Woerter kommen nach und nach an: manche Lader lesen waehrend der Uebertragung mit und brechen sie ab */
@@ -396,6 +512,69 @@ static u16 raw_dskbytr(void) {
     raw_byte &= 0xFF;
     return s;
 }
+/* -- Schreiben: der MFM-Strom aus dem Speicher kommt auf die Spur unter dem Kopf ---------- */
+static u32 mfm_long(const u8 *in, u32 at) {        /* 64 MFM-Bits ab Bitstelle at: erst ungerade, dann gerade Bits */
+    u32 v[2] = {0, 0};
+    for (int i = 0; i < 64; i++) v[i >> 5] = v[i >> 5] << 1 | (in[(at + i) >> 3] >> (~(at + i) & 7) & 1);
+    return (v[0] & 0x55555555) << 1 | (v[1] & 0x55555555);
+}
+static u32 mfm_sum(const u8 *in, u32 at, int longs) {
+    u32 sum = 0;
+    for (int i = 0; i < longs; i++) {
+        u32 v = 0;
+        for (int b = 0; b < 32; b++, at++) v = v << 1 | (in[at >> 3] >> (~at & 7) & 1);
+        sum ^= v;
+    }
+    return sum & 0x55555555;
+}
+static void track_write(int d, int t, const u8 *in, u32 bits) {
+    int k = in_drive[d], good = 0, marks = 0;
+    u8 data[11][512];
+    u32 have = 0, at, sh = 0;
+    if (t >= TRACKS) return;
+    for (u32 p = 0; p < bits; p++) {
+        sh = sh << 1 | (in[p >> 3] >> (~p & 7) & 1);
+        if (sh != 0x44894489) continue;
+        marks++;
+        u32 q = p + 1;
+        if (q + 1080 * 8 > bits) continue;
+        u32 head = mfm_long(in, q);
+        int s = head >> 8 & 255;
+        if (head >> 24 != 0xFF || (int)(head >> 16 & 255) != t || s > 10) continue;
+        if (mfm_long(in, q + 320) != mfm_sum(in, q, 10) || mfm_long(in, q + 384) != mfm_sum(in, q + 448, 256)) continue;
+        for (int i = 0; i < 128; i++) {
+            u32 hi = 0, lo = 0;
+            for (int b = 0; b < 32; b++) {
+                u32 a = q + 448 + i * 32 + b, c = a + 4096;
+                hi = hi << 1 | (in[a >> 3] >> (~a & 7) & 1); lo = lo << 1 | (in[c >> 3] >> (~c & 7) & 1);
+            }
+            u32 v = (hi & 0x55555555) << 1 | (lo & 0x55555555);
+            data[s][i * 4] = v >> 24; data[s][i * 4 + 1] = v >> 16; data[s][i * 4 + 2] = v >> 8; data[s][i * 4 + 3] = v;
+        }
+        have |= 1u << s; good++;
+    }
+    if (verbose) fprintf(stderr, "[diskette] schreibe %d Spur %d: %u Bits, %d von %d Marken sind AmigaDOS\n", k + 1, t, bits, good, marks);
+    if (good && good == marks && track_place(k, t, &at) && (have == 0x7FF || !over[k][t].bits)) {
+        for (int s = 0; s < 11; s++) if (have >> s & 1) memcpy(disk[k].data + at + s * 512, data[s], 512);
+        free(over[k][t].bits); over[k][t].bits = 0; over[k][t].n = 0;
+        touched(k, t);
+        return;
+    }
+    /* eigenes Format: wie auf der Scheibe an der Stelle des Kopfs ueber das Alte schreiben */
+    build_track(d, t);
+    u32 pos = disk_pos(), n = raw_bits ? raw_bits : TRACK_BYTES * 8;
+    u8 *ring = malloc(TRACK_MAX);
+    if (!ring) return;
+    memcpy(ring, track, TRACK_MAX);
+    if (bits > n) { in += (bits - n) / 8; bits = n; }      /* laenger als eine Umdrehung: der Anfang wird wieder ueberschrieben */
+    for (u32 i = 0; i < bits; i++) {
+        u32 p = (pos + i) % n, one = in[i >> 3] >> (~i & 7) & 1;
+        ring[p >> 3] = (ring[p >> 3] & ~(0x80 >> (p & 7))) | (one ? 0x80 >> (p & 7) : 0);
+    }
+    free(over[k][t].bits);
+    over[k][t].bits = ring; over[k][t].n = n;
+    touched(k, t);
+}
 static void disk_start(u16 v) {
     disk_feed(now());
     if (!(v & 0x8000)) { disk_abort(); dsk_armed = 0; dsk_done = 0; feed_n = feed_put = 0; return; }
@@ -405,7 +584,16 @@ static void disk_start(u16 v) {
     int words = v & 0x3FFF, d = selected();
     int cost = turbo_disk ? 24 : 16 * RAW_BIT;
     dsk_done = now() + (u64)words * cost + 200;
-    if (v & 0x4000 || d < 0 || !drive[d].data) return;   /* Schreiben wird nur quittiert */
+    if (words) loading = 5;
+    if (d < 0 || !drive[d].data) return;
+    if (v & 0x4000) {
+        static u8 out[0x8000];
+        u32 from = PTR(DSKPTH);
+        for (int i = 0; i < words; i++) { u16 w = chip16(from + i * 2); out[i * 2] = w >> 8; out[i * 2 + 1] = w; }
+        set_ptr(DSKPTH, from + words * 2);
+        track_write(d, cur_track(d), out, words * 16);
+        return;
+    }
     build_track(d, cur_track(d));
     if (raw_bits) { raw_dma(words); return; }
     u32 p = disk_pos() / 16 * 2 % track_len, from = p * 8, dst = PTR(DSKPTH);
@@ -951,6 +1139,7 @@ static void reg_write(int r, u16 v, int copper) {
 }
 static u16 joydat(int n) {
     if (!n && !(joy[0] & 15)) return mouse_y << 8 | mouse_x;
+    if (n && mouse2_on && !(joy[1] & 15)) return mouse2_y << 8 | mouse2_x;
     int u = joy[n] & 1, d = joy[n] >> 1 & 1, l = joy[n] >> 2 & 1, r = joy[n] >> 3 & 1;
     return (l << 1 | (l ^ u)) << 8 | r << 1 | (r ^ d);
 }
@@ -967,7 +1156,7 @@ static u16 reg_read(int r) {
     case 0x00A: return joydat(0);
     case 0x00C: return joydat(1);
     case 0x010: return REG(ADKCON);
-    case 0x016: return 0xFF00 & ~(joy[0] & 32 ? 0x400 : 0) & ~(joy[1] & 32 ? 0x4000 : 0);
+    case 0x016: return 0xFF00 & ~((joy[0] | auto_joy[0]) & 32 ? 0x400 : 0) & ~(joy[1] & 32 ? 0x4000 : 0);
     case 0x018: return 0x3000 | (REG(0x030) & 0x1FF);
     case 0x01A: {
         int d = selected();
@@ -993,8 +1182,9 @@ static u8 cia_read(int n, int r) {
     cia_sync();
     if (n && r == 13) index_sync();
     switch (r) {
-    case 0: return n ? (t->pra | ~t->ddra) : ciaa_pra();
-    case 1: return n ? t->prb : t->prb | ~t->ddrb;
+    /* Adapter fuer Joystick 3 und 4 am Druckeranschluss: Richtungen an CIA A Port B, Feuer an CIA B Port A Bit 2 und 0 */
+    case 0: return n ? (t->pra | ~t->ddra) & ~((joy[2] & 16) >> 2 & ~t->ddra) & ~((joy[3] & 16) >> 4 & ~t->ddra) : ciaa_pra();
+    case 1: return n ? t->prb : (t->prb | ~t->ddrb) & ~(((joy[2] & 15) | (joy[3] & 15) << 4) & ~t->ddrb);
     case 2: return t->ddra;
     case 3: return t->ddrb;
     case 4: return t->ta; case 5: return t->ta >> 8;
@@ -1128,6 +1318,7 @@ void amiga_state_loaded(void) {
     for (int c = 0; c < 128; c++) if (key_held[c]) key_event(c, 0);     /* beim Sichern gehaltene Tasten loslassen */
 }
 void amiga_frame(void) {
+    profile_frame();
     if (rm_wide) rm_objects_frame();
     for (vpos = 0; vpos < LINES; vpos++) {
         line_start = clock;
@@ -1142,9 +1333,16 @@ void amiga_frame(void) {
     if (!raw_bits || !dens_n) if (frame_count % 10 == 0) for (int i = 0; i < 4; i++) if (drive[i].motor) cia_irq(1, 4);
     if (rm_scale) rm_frame();
     if (dos_on) dos_picture();
+    if (loading) loading--;
+    if (save_wait && !--save_wait) disk_flush();
     frame_count++;
 }
+/* Das Spiel laedt gerade, ohne dass Ton laeuft: das Fenster darf vorspulen */
+int amiga_loading(void) { return loading && !(REG(DMACON) & 15); }
 void amiga_boot(void) {
+    static int restored;
+    if (!restored++) disk_restore();
+    profile_reset();
     memset(&cpu, 0, sizeof cpu);
     memset(ram, 0, RAM_SIZE);
     disks_reset();

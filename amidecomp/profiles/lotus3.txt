@@ -1,0 +1,12 @@
+# Lotus III: The Ultimate Challenge (Fairlight-Fassung, 2 Disketten)
+name Lotus III
+disk 2465e06af4b758fa
+input joystick
+players 2
+info Strg/Enter oder Controllerknopf: Gas und Auswahl. Codeabfrage: Wort eintippen, Enter. Zu zweit: zweiter Controller oder F12.
+nowide Die Straße wird Zeile für Zeile für genau 320 Pixel berechnet; seitlich ist nichts gezeichnet.
+# Abfrage aus dem Handbuch; diese Fassung zeigt Seite, Zeile und Wort
+hint 69314 69320 4a6b07586600fffa Wort eintippen und Enter drücken (Amiga: Return). F12: Einstellungen
+# "INSERT DISK 2 AND PRESS FIRE": geschieht von selbst
+insert 69b42 69b52 422b081a4eb9000741a6 2 2
+press 69b42 69b52 422b081a4eb9000741a6 feuer 6

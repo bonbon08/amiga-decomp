@@ -11,6 +11,7 @@ int dos_call(Cpu *c, int lib, int off, u32 id, u32 *r);
 void dos_state(State *s);
 void dos_frame(void);
 void dos_key(int raw);
+int dos_type(const char *text);              /* 0: niemand wartet auf Text */
 void dos_picture(void);                      /* Textfenster ueber das Bild legen */
 void gap_free(u32 a, u32 size);              /* Freiliste (hle.c) */
 u32 gap_alloc(u32 size, u32 type);

@@ -1,5 +1,11 @@
 # Turrican II: Kachelkarte fuer den Breitbildmodus. Alle Zahlen hexadezimal.
-# match: Profil gilt, solange diese Bytes im Speicher stehen (Anfang der Zeichenroutine)
+name Turrican II
+# Fassungen: Defjam/Apex, Original
+disk 21a04576f73c528c
+disk 49800728ab8803ae
+input joystick
+info Pfeile: laufen und springen. Strg, Enter oder Controllerknopf: Feuer. Leertaste: Kraftlinien. F12: Einstellungen
+# match: Breitbild gilt, solange diese Bytes im Speicher stehen (Anfang der Zeichenroutine)
 match 1616 21c8229a21c9016e21ca229e
 map_ptr 16e
 tiles_ptr 229a

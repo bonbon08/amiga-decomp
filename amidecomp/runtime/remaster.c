@@ -5,6 +5,7 @@
 #include <string.h>
 #include "remaster.h"
 #include "state.h"
+#include "profile.h"
 #include <unistd.h>
 
 int rm_scale, rm_wide, rm_sky, rm_smooth, rm_blitting;
@@ -178,10 +179,6 @@ int rm_dump_save(const char *path) {        /* "AMDP", Anzahl; Hash, b, h, RGBA 
 
 /* -- Breitbild: Kachelkarte laut Profil -------------------------------- */
 static struct { u32 match, map_ptr, tiles_ptr, map_w, map_h, cam_col, cam_row, tile_w, tile_h, planes, lo, hi; u8 bytes[32]; int n, ok; } prof;
-/* Bedienhinweis, solange das Programm in einem bestimmten Bereich steht */
-static struct { u32 lo, hi; int n; u8 bytes[32]; char text[200]; } tip;
-const char *rm_hint_text(void) { return tip.text; }
-int rm_hint_active(void) { return tip.n && cpu.pc >= tip.lo && cpu.pc < tip.hi && !memcmp(ram + tip.lo, tip.bytes, tip.n); }
 int rm_has_profile(void) { return prof.ok; }
 int rm_profile(const char *path) {
     FILE *f = res_open(path, "r");
@@ -189,15 +186,10 @@ int rm_profile(const char *path) {
     if (!f) return 0;
     while (fgets(line, sizeof line, f)) {
         u32 a = 0, b = 0;
-        int used = 0;
-        if (sscanf(line, "match %x %95s", &a, hex) == 2) {
+        if (profile_line(line)) {
+        } else if (sscanf(line, "match %x %95s", &a, hex) == 2) {
             prof.match = a;
             for (prof.n = 0; prof.n < 32 && sscanf(hex + prof.n * 2, "%2x", &b) == 1; prof.n++) { prof.bytes[prof.n] = b; if (!hex[prof.n * 2 + 2]) { prof.n++; break; } }
-        } else if (sscanf(line, "hint %x %x %95s %n", &a, &b, hex, &used) == 3 && used) {
-            tip.lo = a; tip.hi = b;
-            for (tip.n = 0; tip.n < 32 && sscanf(hex + tip.n * 2, "%2x", &b) == 1; tip.n++) { tip.bytes[tip.n] = b; if (!hex[tip.n * 2 + 2]) { tip.n++; break; } }
-            line[strcspn(line, "\r\n")] = 0;
-            snprintf(tip.text, sizeof tip.text, "%s", line + used);
         } else if (rm_objects_profile(line)) {
         } else if (sscanf(line, "%31s %x %x", key, &a, &b) >= 2 && key[0] != '#') {
 #define K(name) if (!strcmp(key, #name)) prof.name = a
@@ -207,7 +199,7 @@ int rm_profile(const char *path) {
     }
     fclose(f);
     prof.ok = prof.n && prof.map_ptr && prof.tiles_ptr && prof.tile_w && prof.tile_h && prof.planes;
-    return prof.ok;
+    return 1;
 }
 static struct { u32 map, tiles; int w, h, x, y, valid, score; } world;
 int rm_tile_size(void) { return prof.ok && prof.planes == 4 && prof.tile_w == prof.tile_h ? prof.tile_w : 0; }

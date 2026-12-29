@@ -1,4 +1,5 @@
 """Feinheiten der Hardware, auf die einzelne Spiele und Kopierschutze angewiesen sind."""
+import os
 import shutil
 import struct
 import subprocess
@@ -96,3 +97,86 @@ def test_copper_split_and_colour_position(exe, tmp_path):
     bar = [[x for x, p in enumerate(r) if p[2] > 200] for r in pixels]
     bar = next(b for b in bar if b)
     assert (bar[0], bar[-1] + 1) == (62, 702)
+
+
+def mfm(data: bytes, prev: int = 0) -> bytes:
+    """Rohe Bits in MFM (Taktbits dazu), ungerade Bits zuerst je Block wie bei AmigaDOS."""
+    out = []
+    for half in (1, 0):
+        for b in data:
+            d = b >> half & 0x55
+            v = d | ~(d << 1 | d >> 1 | prev << 7) & 0xAA
+            out.append(v)
+            prev = v & 1
+    return bytes(out)
+
+
+def dos_track(t: int, data: bytes) -> bytes:
+    out = b"\xaa" * 600
+    for s in range(11):
+        head = mfm(bytes([0xFF, t, s, 11 - s])) + mfm(bytes(16))
+        body = mfm(data[s * 512:s * 512 + 512])
+
+        def check(b: bytes) -> bytes:
+            v = 0
+            for x in struct.unpack(f">{len(b) // 4}I", b):
+                v ^= x
+            return mfm(struct.pack(">I", v & 0x55555555))
+        out += b"\xaa\xaa\xaa\xaa\x44\x89\x44\x89" + head + check(head) + check(body) + body
+    return out + b"\xaa" * 8
+
+
+IO = "2c780004 337c{cmd:04x}001c 237c{len:08x}0024 237c{at:08x}0028 237c{off:08x}002c 4eaefe38 "      # DoIO
+
+
+@pytest.mark.parametrize("kind", ["dos", "roh", "geraet"])
+def test_disk_writes_persist(exe, tmp_path, monkeypatch, kind):
+    """Beschriebene Spuren sind beim naechsten Start noch da, das Abbild selbst bleibt unveraendert."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "daten"))
+    data = bytes((i * 31 + i // 256) & 255 for i in range(5632))
+    raw = b"\xaa" * 200 + b"\x89\x51" + b"\x55\x54" * 3000 + b"\xaa" * 200
+    blob = {"dos": dos_track(1, data), "roh": raw, "geraet": data}[kind]
+    words = len(blob) // 2
+    size = -(-len(blob) // 512) * 512
+    code = IO.format(cmd=2, len=5632, at=0x60000, off=5632) + IO.format(cmd=2, len=size, at=0x50000, off=5632 * 4)
+    if kind == "geraet":
+        code += IO.format(cmd=3, len=5632, at=0x50000, off=5632) + "60fe"
+    else:
+        code += "13fc007f00bfd100 13fc007300bfd100 33fc821000dff096 33fc7fff00dff09e "
+        if kind == "roh":                                      # zuerst lesen, was der vorige Lauf hinterlassen hat
+            code += "33fc895100dff07e 33fc950000dff09e 23fc0006000000dff020 33fc820000dff024 33fc820000dff024 303c7fff 4e71 51c8fffc 303c7fff 4e71 51c8fffc 33fc000000dff024 "
+        code += f"23fc0005000000dff020 33fc{0xC000 | words:04x}00dff024 33fc{0xC000 | words:04x}00dff024 60fe"
+    disk = bytearray(boot(code).ljust(901120, b"\0"))
+    assert len(boot(code)) < 1024
+    disk[5632 * 4:5632 * 4 + len(blob)] = blob
+    first = run(exe, tmp_path, bytes(disk), 100)
+    second = run(exe, tmp_path, bytes(disk), 100)
+    assert (tmp_path / "d.adf").read_bytes() == bytes(disk)
+    if kind == "roh":
+        assert second[0x60000:0x60400] == (b"\x55\x54" * 512) != first[0x60000:0x60400]
+    else:
+        assert first[0x60000:0x61600] == bytes(5632)
+        assert second[0x60000:0x61600] == data
+
+
+def test_profile_lends_save_disk(exe, tmp_path, monkeypatch):
+    """Im genannten Bereich liegt die leere Diskette im Laufwerk, danach wieder die des Spiels."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "daten"))
+    wait = "303c7fff 4e71 51c8fffc "                               # gut drei Bilder
+    inside = wait * 3 + IO.format(cmd=3, len=512, at=0x50000, off=5632) + wait
+    code = "41f900050000 303c007f 20fc5350454c 51c8fff8 " + inside
+    lo, hi = 12, len(boot(code))
+    code += wait * 20 + IO.format(cmd=3, len=512, at=0x50000, off=5632 * 3) + "60fe"
+    disk = boot(code).ljust(901120, b"\0")
+    start = bytes.fromhex("41f900050000303c007f")
+    base = run(exe, tmp_path, disk, 3).find(start) - 12
+    shutil.rmtree(tmp_path / "daten", ignore_errors=True)
+    prof = tmp_path / "p.txt"
+    prof.write_text(f"blankdisk\nborrow {base + lo:x} {base + hi:x} {start.hex()} 2\n")
+    run(exe, tmp_path, disk, 200, "--profile", prof)
+    saved = {f.name: f.read_bytes() for f in (tmp_path / "daten").rglob("diskette*.dat")}
+    assert sorted(saved) == ["diskette1.dat", "diskette2.dat"]
+    assert all(b.count(b"SPEL" * 128) == 1 for b in saved.values())
+    tracks = [b.index(b"SPEL" * 128) for b in saved.values()]
+    numbers = {n: set(b[t - 8:t]) for (n, b), t in zip(saved.items(), tracks)}
+    assert numbers["diskette2.dat"] == {0, 1} and numbers["diskette1.dat"] == {0, 3}

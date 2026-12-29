@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -14,7 +15,8 @@ from . import m68k2c, recomp
 
 RUNTIME = Path(__file__).parent / "runtime"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "amidecomp"
-SOURCES = ["cpu.c", "cpu020.c", "recomp.c", "amiga.c", "hle.c", "dos.c", "main.c", "window.c", "menu.c", "input.c", "remaster.c", "objects.c", "state.c"]
+PROFILES = Path(__file__).parent / "profiles"
+SOURCES = ["cpu.c", "cpu020.c", "recomp.c", "amiga.c", "hle.c", "dos.c", "main.c", "window.c", "menu.c", "input.c", "remaster.c", "profile.c", "objects.c", "state.c"]
 
 
 class PortError(Exception):
@@ -119,12 +121,34 @@ def _embedded_disks(disks: list[Path]) -> dict[str, Path]:
     return {f"@/{p.name}": p for p in disks} if len({p.name for p in disks}) == len(disks) else {f"@/{i}_{p.name}": p for i, p in enumerate(disks, 1)}
 
 
+def disk_id(path: Path) -> str:
+    """Kennung wie in der Laufzeit (FNV-1a, 64 Bit); so heisst auch der Ordner mit den Spielstaenden."""
+    h = 1469598103934665603
+    for b in path.read_bytes()[:0x280000]:
+        h = (h ^ b) * 1099511628211 & 0xFFFFFFFFFFFFFFFF
+    return f"{h:016x}"
+
+
+def profile_for(disk: Path) -> Path | None:
+    """Mitgeliefertes Profil, das diese erste Diskette nennt (Zeilen "disk KENNUNG")."""
+    want = None
+    for p in sorted(PROFILES.glob("*.txt")):
+        ids = [z.split()[1] for z in p.read_text().splitlines() if z.startswith("disk ")]
+        if ids:
+            want = want or disk_id(disk)
+            if want in ids:
+                return p
+    return None
+
+
 def bundle(disks: list[Path], learned: Path, exe: Path, profile: Path | None, pack: Path | None, args: list[str], log=print) -> Path:
     """Eine einzige Programmdatei mit Diskette, Profil, Grafikpaket, Startoptionen und SDL."""
     learn = sorted((learned / "learn").glob("*.txt"))
     if not learn:
         raise PortError(f"{learned}/learn enthaelt keine Messlaeufe; zuerst 'amidecomp port' ausfuehren")
     files = _embedded_disks(disks)
+    if not profile and (profile := profile_for(disks[0])):
+        log(f"Profil: {profile.stem}")
     opts = list(files)
     for flag, path in (("--profile", profile), ("--pack", pack)):
         if path:
@@ -141,7 +165,12 @@ def bundle(disks: list[Path], learned: Path, exe: Path, profile: Path | None, pa
 def aga(disks: list[Path], exe: Path, log=print) -> Path:
     """Programm fuer AGA-Spiele (68020) mit eingebauten Disketten; laeuft vollstaendig im Interpreter."""
     files = _embedded_disks(disks)
-    build(exe, [], _embed_source(files, list(files)), static_sdl(log), aga=True)
+    opts = list(files)
+    if profile := profile_for(disks[0]):
+        log(f"Profil: {profile.stem}")
+        files[f"@/profile/{profile.name}"] = profile
+        opts += ["--profile", f"@/profile/{profile.name}"]
+    build(exe, [], _embed_source(files, opts), static_sdl(log), aga=True)
     return exe
 
 
@@ -180,6 +209,9 @@ def port(disks: list[Path], out: Path, inputs: list[Path], frames: int, play: bo
         return recomp.load_trace("".join(p.read_text() for p in sorted(learn.glob("*.txt"))))
 
     build(exe, layers())
+    found = profile_for(disks[0])
+    if found:
+        log(f"Profil: {found.stem}")
     n = len(list(learn.glob("*.txt")))
     runs: list[list[str]] = [["--frames", str(frames), "--input", str(i.resolve())] for i in inputs]
     if play:
@@ -189,8 +221,10 @@ def port(disks: list[Path], out: Path, inputs: list[Path], frames: int, play: bo
 
     def one(item: tuple[int, list[str]]) -> tuple[int, str]:
         i, args = item
-        r = subprocess.run([str(exe.resolve()), *(str(d.resolve()) for d in disks), "--learn", str((learn / f"{i:03}.txt").resolve()), *args],
-                           capture_output=True, text=True)
+        with tempfile.TemporaryDirectory() as tmp:             # Messlaeufe sollen echte Spielstaende weder lesen noch aendern
+            r = subprocess.run([str(exe.resolve()), *(str(d.resolve()) for d in disks), *(["--profile", str(found)] if found else []),
+                                "--learn", str((learn / f"{i:03}.txt").resolve()), *args],
+                               capture_output=True, text=True, env={**os.environ, "XDG_DATA_HOME": tmp} if args else None)
         return r.returncode, r.stdout + r.stderr
 
     with ThreadPoolExecutor(2) as pool:

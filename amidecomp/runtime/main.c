@@ -7,6 +7,7 @@
 #include "amiga.h"
 #include "remaster.h"
 #include "state.h"
+#include "profile.h"
 int window_main(const char *title, int scale);
 
 static void shot(const char *dir, int n) {
@@ -94,6 +95,7 @@ int main(int argc, char **given) {
     if (rm_scale < 0 || rm_scale > 6) { fprintf(stderr, "--hd 1 bis 6\n"); return 1; }
     if (rm_smooth & (rm_smooth - 1) || rm_smooth < 0 || rm_smooth > 16 || rm_smooth == 1) { fprintf(stderr, "--aa 0, 2, 4, 8 oder 16\n"); return 1; }
     if (fire_rate < 0 || fire_rate > 25) { fprintf(stderr, "--autofire 0 bis 25 (Schuesse je Sekunde)\n"); return 1; }
+    if (game.blank) disk_blank();
     if (sounds) sound_dump(sounds);
     rm_init();
     recomp_init();
@@ -108,7 +110,7 @@ int main(int argc, char **given) {
         u32 total = 0;
         if (w) fseek(w, 44, SEEK_SET);
         int f0 = frame_count, s = 0;              /* nach --load-state zaehlt das Eingabeskript weiter */
-        u8 stick[2] = {0, 0};
+        u8 stick[2] = {0, 0};                     /* wie im Fenster: Spieler 1 an Anschluss 2 */
         for (; s < n_script && script[s].frame < f0; s++) if (script[s].kind < 2) stick[script[s].kind] = script[s].a;
         for (int f = f0; f < f0 + frames; f++) {
             for (; s < n_script && script[s].frame <= f; s++) {
@@ -134,6 +136,7 @@ int main(int argc, char **given) {
         printf("Bilder %d, Pruefsumme %016llx, pc %x, Interpreterschritte %llu, uebersetzte Aufrufe %llu\n", frames,
                (unsigned long long)hash, cpu.pc, (unsigned long long)n_interp, (unsigned long long)n_native);
     }
+    disk_flush();
     if (verify_every) printf("Geprueft %llu Bloecke, %llu Abweichungen\n", (unsigned long long)n_verified, (unsigned long long)n_verify_bad);
     if (gfx) rm_dump_save(gfx);
     if (to) { const char *e = state_save(to); if (e) { fprintf(stderr, "%s: %s\n", to, e); return 1; } }

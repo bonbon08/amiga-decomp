@@ -4,6 +4,7 @@
 #include <string.h>
 #include "ui.h"
 #include "state.h"
+#include "profile.h"
 
 static SDL_AudioDeviceID dev;
 static i16 mix[8192][2];
@@ -81,7 +82,7 @@ int window_main(const char *disk, int scale) {
     }
     const char *name = strrchr(disk, '/');
     char title[300];
-    snprintf(title, sizeof title, "%s - F12: Einstellungen", name ? name + 1 : disk);
+    snprintf(title, sizeof title, "%s - F12: Einstellungen", *game.name ? game.name : name ? name + 1 : disk);
     SDL_Window *w = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, (rm_wide ? 1152 : FB_W) * scale, (rm_wide ? 648 : FB_H * 2) * scale, SDL_WINDOW_RESIZABLE);
     SDL_Renderer *r = w ? SDL_CreateRenderer(w, -1, 0) : 0;
     if (!r) { SDL_Log("%s", SDL_GetError()); return 1; }
@@ -89,7 +90,7 @@ int window_main(const char *disk, int scale) {
     if (set.fullscreen) apply_window(w);
     audio_open();
     SDL_Texture *t = 0;
-    int tw = 0, th = 0, hint = 0, shown = 0, mouse_seen = 0;
+    int tw = 0, th = 0, shown = 0, mouse_seen = 0;
     u64 start = SDL_GetTicks64(), n = 0;
     for (int run = 1; run;) {
         SDL_Event e;
@@ -106,6 +107,10 @@ int window_main(const char *disk, int scale) {
         case DO_MENU: input_release(); menu_show(); if (dev) SDL_ClearQueuedAudio(dev); break; \
         case DO_SAVE: menu_open = 0; state_action(1); input_release(); break; \
         case DO_LOAD: menu_open = 0; input_release(); state_action(0); break; \
+        case DO_SOURCE: \
+            input_release(); \
+            set.source = set.source == SRC_ALL ? SRC_KEYBOARD : set.source == SRC_KEYBOARD ? SRC_RAW : SRC_ALL; \
+            snprintf(toast, sizeof toast, "Eingabe: %s", source_name(set.source)); toast_left = 100; settings_save(); break; \
         } } while (0)
         while (SDL_PollEvent(&e)) {
             pads_event(&e);
@@ -122,6 +127,9 @@ int window_main(const char *disk, int scale) {
         SDL_ShowCursor(menu_open || mouse_seen ? SDL_ENABLE : SDL_DISABLE);
         if (!menu_open || step || !t) {       /* im Menue steht das Spiel still */
             amiga_frame();
+            /* Laden ohne Ton: vorspulen, solange es in dieses Bild passt */
+            for (u64 t0 = SDL_GetTicks64(); !step && amiga_loading() && SDL_GetTicks64() - t0 < 12;) { static i16 skip[8192][2]; audio_take(skip[0], 8192); amiga_frame(); }
+            if (save_failed) { save_failed = 0; snprintf(toast, sizeof toast, "Speichern auf Diskette ging nicht: Ordner nicht beschreibbar"); toast_left = 200; }
             if (crashed && ++crashed > 100) amiga_boot();
             audio_frame(menu_open);
             int nw = rm_scale ? rm_w : FB_W, nh = rm_scale ? rm_h : FB_H;
@@ -131,7 +139,6 @@ int window_main(const char *disk, int scale) {
                 t = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, tw = nw, th = nh);
             }
             SDL_UpdateTexture(t, 0, rm_scale ? (void *)rm_out : (void *)framebuffer, tw * 4);
-            hint = rm_hint_active() ? 10 : hint ? hint - 1 : 0;
             shown++;
         }
         SDL_FRect dst = picture(r, tw, rm_scale ? th : th * 2);
@@ -140,7 +147,8 @@ int window_main(const char *disk, int scale) {
         SDL_RenderCopyF(r, t, 0, &dst);
         if (menu_open) menu_draw(r);
         else if (toast_left) { toast_left--; ui_banner(r, toast); }
-        else if (hint) ui_banner(r, rm_hint_text());
+        else if (profile_hint()) ui_banner(r, profile_hint());
+        else if (shown < 500 && *game.info) ui_banner(r, game.info);
         else if (shown < 400) ui_banner(r, "Pfeile: bewegen · Strg oder Enter: Feuer · Leertaste · F5/F9: Stand sichern/laden · F11: Vollbild · F12: Einstellungen");
         SDL_RenderPresent(r);
         i64 wait = (i64)(start + ++n * 20) - (i64)SDL_GetTicks64();

@@ -1,0 +1,6 @@
+# Turrican II AGA (3 Disketten, laeuft im Interpreter)
+name Turrican II AGA
+disk 08b7a2a521635341
+input joystick
+info Pfeile: laufen und springen. Strg, Enter oder Controllerknopf: Feuer. Leertaste: Kraftlinien. F12: Einstellungen
+nowide Die AGA-Fassung läuft im Originalformat; Breitbild gibt es bei der gewöhnlichen Fassung.

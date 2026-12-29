@@ -2,11 +2,15 @@
  * Nachgebildet ist, was Spiele brauchen: ein Prozess, Startskript, Dateien, Listen, Ports, Interrupts. Kein ROM noetig.
  * Geschriebene Dateien landen neben den Speicherstaenden auf dem Rechner und verdecken die der Diskette. */
 #include <ctype.h>
+#include <dirent.h>
+#include <stdio.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <strings.h>
 #include <unistd.h>
 #include "dos.h"
 #include "ui.h"
+#include "profile.h"
 #include "font.h"
 
 #define EXEC 0x0C00u
@@ -36,14 +40,86 @@ static struct {
     i32 con_x, con_y, con_n, con_esc, con_wait;
 } D;
 
-void dos_state(State *s) { ST(s, dos_on); ST(s, D); }
+void dos_state(State *s) {
+    ST(s, dos_on); ST(s, D);
+    if (s->mode == ST_LOAD) mouse_x = D.mouse_was, mouse_y = D.mouse_was >> 8;      /* sonst springt der Zeiger */
+}
 
 /* -- Dateisystem ------------------------------------------------------- */
 typedef struct { int disk; u32 block; i32 type; u32 size; char name[32]; char key[128]; } Node;
 static u32 b32(const u8 *p) { return (u32)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 static int block(int k, u32 n, u8 *b) { return n < 1760 && disk_sector(k, n, b); }
+static int host_path(const char *key, char *out, int max) {
+    char p[1000];
+    state_path(1, p, sizeof p);
+    char *e = strrchr(p, '/');
+    int n = snprintf(e + 1, sizeof p - (e + 1 - p), "dateien");
+    if (n < 0) return 0;
+    mkdir_quiet(p);
+    return snprintf(out, max, "%s/%s", p, key) < max;
+}
+/* Vom Spiel angelegte Dateien liegen nur auf dem Rechner ("<disk>_<Ordnerblock>_<name>") und bekommen eine gedachte
+   Blocknummer, damit Sperren und Verzeichnislisten sie wie Diskettendateien behandeln. "<key>.weg": vom Spiel geloescht */
+#define HOST_BLOCK 0x100000u
+static u32 host_block(const char *key) { return HOST_BLOCK | (fnv(key, strlen(key), FNV) & 0xFFFFF); }
+static i64 host_size(const char *key) {
+    char p[1200];
+    struct stat st;
+    return host_path(key, p, sizeof p) && !stat(p, &st) ? (i64)st.st_size : -1;
+}
+static int host_gone(const char *key) { char k[140]; snprintf(k, sizeof k, "%s.weg", key); return host_size(k) >= 0; }
+static int host_node(const char *from, Node *o) {
+    char key[128];                               /* from darf in o liegen */
+    snprintf(key, sizeof key, "%s", from);
+    i64 size = host_size(key);
+    const char *name = strchr(key, '_');
+    if (size < 0 || !name || !(name = strchr(name + 1, '_'))) return 0;
+    memset(o, 0, sizeof *o);
+    o->disk = atoi(key); o->block = host_block(key); o->type = -3; o->size = size;
+    snprintf(o->name, sizeof o->name, "%.30s", name + 1);
+    snprintf(o->key, sizeof o->key, "%s", key);
+    return 1;
+}
+/* naechste angelegte Datei des Ordners (dir) oder die mit Blocknummer want */
+static u32 host_scan(int k, u32 dir, u32 want, u32 after, Node *o) {
+    char p[1200], head[40];
+    u32 best = 0;
+    if (!host_path("", p, sizeof p)) return 0;
+    snprintf(head, sizeof head, "%d_%u_", k, dir);
+    DIR *d = opendir(p);
+    if (!d) return 0;
+    for (struct dirent *e; (e = readdir(d));) {
+        int l = strlen(e->d_name);
+        u32 b = host_block(e->d_name);
+        if (l > 127 || (l > 4 && !strcmp(e->d_name + l - 4, ".weg"))) continue;
+        if (want ? b != want : strncmp(e->d_name, head, strlen(head)) || strchr(e->d_name + strlen(head), '_') || b <= after || (best && b >= best)) continue;
+        if (host_node(e->d_name, o)) best = b;
+    }
+    closedir(d);
+    if (best && !want) host_scan(k, dir, best, 0, o);
+    return best;
+}
+/* Spielstanddisketten gibt es hier nicht: der Name fuehrt auf einen gedachten Datentraeger, dessen Dateien auf dem Rechner liegen */
+#define SAVE_DISK 11
+static char save_name[32];
+static int save_volume(const char *name) {
+    char low[64];
+    int i = 0;
+    for (; name[i] && i < 63; i++) low[i] = tolower((u8)name[i]);
+    low[i] = 0;
+    if (disk_count() > SAVE_DISK || !(strcasecmp(name, game.save_disk) ? strstr(low, "save") != 0 : 1)) return 0;
+    snprintf(save_name, sizeof save_name, "%.30s", name);
+    return 1;
+}
 static int node_at(int k, u32 n, Node *o) {
     u8 b[512];
+    if (k == SAVE_DISK && n == 880 && disk_count() <= SAVE_DISK) {
+        memset(o, 0, sizeof *o);
+        o->disk = k; o->block = n; o->type = 1;
+        snprintf(o->name, sizeof o->name, "%s", save_name);
+        return 1;
+    }
+    if (n >= HOST_BLOCK) return host_scan(k, 0, n, 0, o) != 0;
     if (!block(k, n, b) || b32(b) != 2) return 0;
     o->disk = k; o->block = n; o->type = (i32)b32(b + 0x1FC); o->size = b32(b + 0x144);
     int l = b[0x1B0] > 30 ? 30 : b[0x1B0];
@@ -66,15 +142,9 @@ static int child(const Node *dir, const char *name, Node *o) {
 static void lock_node(u32 lock, Node *o) {
     u32 p = BADDR(lock);
     if (!p || !node_at(R32(p + 12), R32(p + 4), o)) node_at(0, 880, o);
-}
-static int host_path(const char *key, char *out, int max) {
-    char p[1000];
-    state_path(1, p, sizeof p);
-    char *e = strrchr(p, '/');
-    int n = snprintf(e + 1, sizeof p - (e + 1 - p), "dateien");
-    if (n < 0) return 0;
-    mkdir_quiet(p);
-    return snprintf(out, max, "%s/%s", p, key) < max;
+    char key[40];
+    snprintf(key, sizeof key, "%d_%u", o->disk, o->block);
+    if (o->type < 0 && o->block < HOST_BLOCK && host_size(key) >= 0) o->size = host_size(key);
 }
 /* Pfad aufloesen. key benennt die Datei eindeutig fuer die Ablage auf dem Rechner, auch wenn sie noch nicht existiert.
  * Liefert 1 gefunden, 0 fehlt (Fehler in D.err) */
@@ -92,6 +162,7 @@ static int resolve_at(const char *path, u32 cur, Node *o) {
         else if (!strcasecmp(buf, "sys")) k = 0;
         else if (!strncasecmp(buf, "df", 2) && buf[2] >= '0' && buf[2] <= '3' && !buf[3]) k = disk_in_drive(buf[2] - '0');
         if (k < 0) for (int i = 0; i < disk_count(); i++) { Node r; if (node_at(i, 880, &r) && !strcasecmp(r.name, buf)) { k = i; break; } }
+        if (k < 0 && save_volume(buf)) k = SAVE_DISK;
         if (k >= 0) { if (!node_at(k, 880, &at)) { D.err = 225; return 0; } }
         else {
             int i = 0;
@@ -123,7 +194,12 @@ static int resolve_at(const char *path, u32 cur, Node *o) {
             for (int i = 0; name[i] && ++l < (int)sizeof o->key - 1; i++) o->key[l] = isalnum((u8)name[i]) || name[i] == '.' ? tolower((u8)name[i]) : '-', o->key[l + 1] = 0;
         }
     }
-    if (!ok) { D.err = 205; return 0; }
+    if (!ok) { if (host_node(o->key, o)) return 1; D.err = 205; return 0; }
+    if (at.type < 0) {
+        if (host_gone(o->key)) { D.err = 205; return 0; }
+        i64 size = host_size(o->key);
+        if (size >= 0) at.size = size;
+    }
     char key[128];
     memcpy(key, o->key, sizeof key);
     *o = at;
@@ -195,6 +271,9 @@ static int open_file(const char *name, u32 cur, int fresh) {
         FILE *f = fopen(p, "wb");
         if (!f) { D.err = 214; return -1; }
         fclose(f);
+        char gone[1210];
+        snprintf(gone, sizeof gone, "%s.weg", p);
+        remove(gone);
     }
     FILE *f = fopen(p, "rb");
     if (f) {
@@ -206,6 +285,14 @@ static int open_file(const char *name, u32 cur, int fresh) {
     snprintf(D.fh[i].path, sizeof D.fh[i].path, "%s", n.key);
     D.fh[i].used = 1;
     return i;
+}
+static void con_put(char ch);
+/* Antwort in ein wartendes Textfenster tippen */
+int dos_type(const char *text) {
+    if (!dos_on || !D.con_wait || D.con_n) return 0;
+    for (; *text; text++) if (D.con_n < 80) { con_put(*text); D.con_in[D.con_n++] = *text; }
+    con_put('\n'); D.con_in[D.con_n++] = '\n';
+    return 1;
 }
 static u32 file_write(int i, const u8 *src, u32 len) {
     char p[1200];
@@ -428,7 +515,7 @@ void dos_boot(Cpu *c) {
     for (int k = L_DOS; k <= L_MISC; k++) library(k, size[k - L_DOS], names[k - L_DOS], 34);
     u32 g = D.base[L_GFX];
     /* Wie im echten System: COP1 springt nur weiter, der Bildinterrupt haengt GfxBase->LOFlist als COP2 ein */
-    W32(0x430, 0xFFFFFFFE);
+    hle_copper(0x430);
     hw_write(0xDFF084, 0, 2); hw_write(0xDFF086, 0x430, 2);
     W32(g + 0x32, 0x430); W32(g + 0x36, 0x430); W16(g + 0xCE, 4); W16(g + 0xD4, 625); W16(g + 0xD8, 256); W16(g + 0xDA, 640);
     static const u16 lists[] = {0x142, 0x150, 0x15E, 0x16C, 0x17A, 0x188, 0x196, 0x1A4};
@@ -442,6 +529,12 @@ void dos_boot(Cpu *c) {
         u32 v = get(0x2C + 40, 0);
         bstr(v + 0x2C, r.name); W32(v + 4, 2); W32(v + 0x28, (v + 0x2C) >> 2); W32(v + 0x20, 0x444F5300);
         D.vol[k] = v;
+    }
+    if (*game.save_disk && disk_count() <= SAVE_DISK) {
+        u32 v = get(0x2C + 40, 0);
+        save_volume(game.save_disk);
+        bstr(v + 0x2C, save_name); W32(v + 4, 2); W32(v + 0x28, (v + 0x2C) >> 2); W32(v + 0x20, 0x444F5300);
+        D.vol[SAVE_DISK] = v;
     }
     D.events = get(16 * 24, 0); D.blank = get(16, 2);
     u32 cop1 = get(80, 2);                       /* Startliste: Sprites leeren, dann zur Liste der Anzeige */
@@ -620,7 +713,10 @@ static u32 begin_io(u32 io, int quick) {
             if (dst + len > RAM_SIZE || !disk_read(unit & 15, off, ram + dst, len)) err = 20;
             else W32(io + 0x20, len);
             recomp_flush();
-        } else if (cmd == 3 || cmd == 11) W32(io + 0x20, len);
+        } else if (cmd == 3 || cmd == 11) {
+            if (dst + len > RAM_SIZE || !disk_write(unit & 15, off, ram + dst, len)) err = 20;
+            else W32(io + 0x20, len);
+        }
         else if (cmd == 13) W32(io + 0x20, 1);              /* Wechselzaehler */
     } else if (unit >> 8 == DEV_TIMER) {
         if (cmd == 9) {
@@ -802,7 +898,9 @@ static void fill_info(const Node *n, u32 f, u32 next) {
 static u32 next_entry(const Node *dir, u32 last, Node *o) {      /* Reihenfolge der Hashtabelle; last = Block des vorigen Eintrags */
     u8 b[512], e[512];
     int slot = 0;
+    if (dir->disk == SAVE_DISK && disk_count() <= SAVE_DISK) return host_scan(dir->disk, dir->block, 0, last >= HOST_BLOCK ? last : 0, o);
     if (!block(dir->disk, dir->block, b)) return 0;
+    if (last >= HOST_BLOCK) return host_scan(dir->disk, dir->block, 0, last, o);
     if (last && last != dir->block) {
         Node n;
         if (!block(dir->disk, last, e) || !node_at(dir->disk, last, &n)) return 0;
@@ -812,7 +910,30 @@ static u32 next_entry(const Node *dir, u32 last, Node *o) {      /* Reihenfolge 
         slot = h % 72 + 1;
     }
     for (; slot < 72; slot++) { u32 n = b32(b + 24 + slot * 4); if (n) return node_at(dir->disk, n, o) ? n : 0; }
-    return 0;
+    return host_scan(dir->disk, dir->block, 0, 0, o);
+}
+static int host_delete(const char *name) {
+    Node n;
+    char p[1210];
+    int there = resolve(name, D.cur, &n);
+    if (!there) return 0;
+    if (n.type > 0) { D.err = 216; return 0; }
+    if (host_path(n.key, p, sizeof p - 4)) remove(p);
+    if (n.block < HOST_BLOCK) { strcat(p, ".weg"); FILE *f = fopen(p, "wb"); if (!f) { D.err = 214; return 0; } fclose(f); }
+    return 1;
+}
+static int host_rename(const char *from, const char *to) {
+    Node n;
+    if (resolve(to, D.cur, &n)) { D.err = 203; return 0; }
+    int a = open_file(from, D.cur, 0), ok = 0;
+    if (a < 0) return 0;
+    int b = D.fh[a].used == 1 ? open_file(to, D.cur, 1) : -1;
+    u8 *all = malloc(D.fh[a].size + 1);
+    if (b >= 0 && all) { u32 n = file_read(a, all, D.fh[a].size); ok = file_write(b, all, n) == n && n == D.fh[a].size; }
+    free(all);
+    D.fh[a].used = 0;
+    if (b >= 0) D.fh[b].used = 0;
+    return ok && host_delete(from);
 }
 static int dos_lib(Cpu *c, int off, u32 id, u32 *r) {
     u32 *d = c->d;
@@ -855,7 +976,8 @@ static int dos_lib(Cpu *c, int off, u32 id, u32 *r) {
         if (at < 0 || at > D.fh[i].size) { D.err = 219; *r = ~0u; return 1; }
         *r = D.fh[i].pos; D.fh[i].pos = at;
         return 1; }
-    case 72: str_at(d[1], s, sizeof s); resolve(s, D.cur, &n); if (n.key[0] && host_path(n.key, p, sizeof p)) unlink(p); *r = ~0u; return 1;
+    case 72: str_at(d[1], s, sizeof s); *r = host_delete(s) ? ~0u : 0; return 1;
+    case 78: str_at(d[1], s, sizeof s); str_at(d[2], p, 256); *r = host_rename(s, p) ? ~0u : 0; return 1;
     case 84:                                     /* Lock */
         str_at(d[1], s, sizeof s);
         if (resolve(s, D.cur, &n)) *r = make_lock(&n);
@@ -864,14 +986,18 @@ static int dos_lib(Cpu *c, int off, u32 id, u32 *r) {
     case 90: if (d[1]) gap_free(BADDR(d[1]), 24); return 1;
     case 96: lock_node(d[1], &n); *r = d[1] ? make_lock(&n) : 0; return 1;
     case 102: lock_node(d[1], &n); fill_info(&n, d[2], n.block); *r = ~0u; return 1;
-    case 108: { Node e; u32 k; lock_node(d[1], &n); k = next_entry(&n, R32(d[2]), &e); if (k) { fill_info(&e, d[2], k); *r = ~0u; } else D.err = 232; return 1; }
+    case 108: { Node e; u32 k; lock_node(d[1], &n); k = R32(d[2]);
+        char key[40];
+        do k = next_entry(&n, k, &e), snprintf(key, sizeof key, "%d_%u", e.disk, k); while (k && k < HOST_BLOCK && e.type < 0 && host_gone(key));
+        if (k && k < HOST_BLOCK && host_size(key) >= 0) e.size = host_size(key);
+        if (k) { fill_info(&e, d[2], k); *r = ~0u; } else D.err = 232; return 1; }
     case 114: { u32 v = d[2]; memset(ram + (v & 0xFFFFF), 0, 36); lock_node(d[1], &n); W32(v + 8, 82); W32(v + 12, 1758); W32(v + 16, 1000); W32(v + 20, 488); W32(v + 24, 0x444F5300); W32(v + 28, D.vol[n.disk] >> 2); *r = ~0u; return 1; }
     case 126: *r = D.cur; D.cur = d[1]; W32(D.proc + 0x98, d[1]); return 1;
     case 132: *r = D.err; return 1;
     case 144: finish(c, d[1]); return 2;
     case 150: str_at(d[1], s, sizeof s); D.err = 0; *r = load_seg(s, D.cur); return 1;
     case 156: unload_seg(d[1]); *r = ~0u; return 1;
-    case 186: case 180: case 120: case 78: *r = ~0u; return 1;
+    case 186: case 180: case 120: *r = ~0u; return 1;
     case 192: W32(d[1], 5000); W32(d[1] + 4, frame_count / 3000); W32(d[1] + 8, frame_count % 3000); *r = d[1]; return 1;
     case 198:                                    /* Delay */
         return wait_frames(c, id, d[1] ? d[1] : 1);

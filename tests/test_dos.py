@@ -1,4 +1,5 @@
 """Mini-AmigaDOS der Laufzeit: Diskette mit Startdatei, Programm mit Relokation, Dateizugriff, Speicherstand."""
+import os
 import shutil
 import struct
 import subprocess
@@ -118,3 +119,52 @@ def test_user_copper_list(exe, tmp_path):
     w, h = map(int, size.split())
     blue = [y for y in range(h) if px[(y * w + w // 2) * 3 + 2] > 200]
     assert len(blue) * 286 // h == 50 and blue == list(range(blue[0], blue[-1] + 1))
+
+
+def test_files_persist(exe, tmp_path):
+    """Schreiben, Umbenennen und Loeschen ueberdauern den Neustart; die Diskette selbst bleibt unveraendert."""
+    names = b"dos.library\0", b"neu\0", b"Stand.sav\0", b"alt\0"
+    at, data = {}, b""
+    for n in names:
+        at[n] = len(data)
+        data += n
+    data += bytes(len(data) % 2)
+    text = len(data)
+    data += b"GERETTET"
+    code, fix = bytearray(), []
+
+    def emit(h: str, ref: int | None = None):
+        code.extend(bytes.fromhex(h))
+        if ref is not None:
+            fix.append(len(code))
+            code.extend(struct.pack(">I", ref))
+
+    emit("2c780004"); emit("43f9", at[names[0]]); emit("4eaefe68"); emit("2c40")            # OldOpenLibrary
+    emit("223c", at[names[2]]); emit("243c000003ed4eaeffe2"); emit("4a806600")            # Open(Stand.sav, alt)
+    skip = len(code) - 2
+    code.extend(b"\0\0")
+    skip = len(code) - 2
+    emit("223c", at[names[1]]); emit("243c000003ee4eaeffe22e002207"); emit("243c", text); emit("76084eaeffd022074eaeffdc")   # neu schreiben
+    emit("223c", at[names[1]]); emit("243c", at[names[2]]); emit("4eaeffb2")               # Rename
+    emit("223c", at[names[3]]); emit("4eaeffb8")                                             # DeleteFile
+    emit("70004e75")
+    code[skip:skip + 2] = struct.pack(">H", len(code) - skip)
+    emit("2e002207"); emit("243c00060000"); emit("76084eaeffd6")                             # zweiter Start: nach $60000 lesen
+    emit("223c", at[names[3]]); emit("74fe4eaeffac23c000060010"); emit("70004e75")           # Lock(alt) muss fehlen
+    b = Builder(True)
+    b.d[12:12 + len(BOOT)] = BOOT
+    s = add(b, 880, "s")
+    add(b, s, "startup-sequence", b"prog\n")
+    add(b, 880, "prog", hunk_program(bytes(code), data, fix))
+    add(b, 880, "alt", b"weg damit")
+    adf = tmp_path / "a.adf"
+    adf.write_bytes(b.bytes())
+    before = adf.read_bytes()
+    env = {**os.environ, "XDG_DATA_HOME": str(tmp_path / "daten")}
+    for i in range(2):
+        r = subprocess.run([str(exe), str(adf), "--frames", "100", "--dump", str(tmp_path / f"{i}.ram")], env=env, capture_output=True, text=True)
+        assert not r.returncode, r.stderr
+    ram = (tmp_path / "1.ram").read_bytes()
+    assert ram[0x60000:0x60008] == b"GERETTET"
+    assert ram[0x60010:0x60014] == bytes(4)
+    assert adf.read_bytes() == before

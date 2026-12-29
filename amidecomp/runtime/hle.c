@@ -87,6 +87,9 @@ static void vectors(u32 base, u32 rom) {
         W16(a, 0x4EF9); W32(a + 2, rom + i * 8);
     }
 }
+/* Copperliste des leeren Systembilds: setzt wie die echte in jedem Bild Zeilenversatz und Feinverschiebung zurueck.
+   Manche Entpacker flackern mit diesen Registern und lassen irgendeinen Wert darin stehen */
+void hle_copper(u32 at) { W32(at, 0x01080000); W32(at + 4, 0x010A0000); W32(at + 8, 0x01020000); W32(at + 12, 0xFFFFFFFE); }
 void hle_boot(void) {
     heap[0].low = 0x80000; heap[0].high = 0xFF000;
     heap[1].low = BOOT_STACK; heap[1].high = 0x6FF00;
@@ -103,7 +106,7 @@ void hle_boot(void) {
     W32(EXEC + 0x3E, RAM_SIZE); W32(EXEC + 0x4E, 0);
     W16(EXEC + 0x14, 34); W16(FAKE + 0x14, 34);
     W32(FAKE + 0x26, 0x420); W32(FAKE + 0x32, 0x420);  /* GfxBase: Copperlisten */
-    W32(0x420, 0xFFFFFFFE);
+    hle_copper(0x420);
     W8(EXEC + 0x212, 50); W8(EXEC + 0x213, 50);
     if (AGA) { W32(EXEC + 0x3E, CHIP_SIZE); W32(EXEC + 0x4E, RAM_SIZE); W16(EXEC + 0x128, 3); W8(FAKE + 0xEC, 15); W16(EXEC + 0x14, 39); W16(FAKE + 0x14, 39); }
     if (!disk_read(0, 0, ram + BOOT, 1024)) { fprintf(stderr, "Keine Diskette\n"); return; }
@@ -130,6 +133,8 @@ static u32 do_io(u32 io) {
         if (verbose) fprintf(stderr, "[boot] lese %x Bytes ab %x nach %x\n", len, off, dst);
         if ((dst & 0xFFFFFF) + len > RAM_SIZE || !disk_read(0, off, ram + (dst & 0xFFFFFF), len)) { W8(io + 0x1F, 20); return 20; }
         recomp_flush();
+    } else if (cmd == 3 || cmd == 11) {
+        if ((dst & 0xFFFFFF) + len > RAM_SIZE || !disk_write(0, off, ram + (dst & 0xFFFFFF), len)) { W8(io + 0x1F, 20); return 20; }
     } else if (cmd == 9) hw_write(0xBFD100, R32(io + 0x24) ? 0x77 : 0xF7, 1);
     return 0;
 }

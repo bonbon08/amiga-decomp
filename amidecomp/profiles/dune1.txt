@@ -1,0 +1,7 @@
+# Dune (Cryo, 3 Disketten; alle liegen gleichzeitig bereit)
+name Dune
+disk 97c72ebcc4778836
+input mouse
+nodisks
+info Maus oder Pfeiltasten/Controller + Feuer. Ein Klick überspringt den Vorspann, danach fragt das Spiel eine Seite im Handbuch ab.
+nowide Alle Szenen sind fertige Bilder von 320 Pixeln Breite.

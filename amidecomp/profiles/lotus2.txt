@@ -1,0 +1,8 @@
+# Lotus Turbo Challenge 2 (1 Diskette)
+name Lotus Turbo Challenge 2
+disk f6e394ab5b7f121c
+input joystick
+players 2
+info Feuer (Strg, Enter oder Controller): weiter. Zu zweit: zweiten Controller anstecken oder F12, "Spieler gleichzeitig: 2".
+nowide Die Straße wird Zeile für Zeile für genau 320 Pixel berechnet; seitlich ist nichts gezeichnet.
+hint 8df54 8df5a 4a6b2fd867fa Feuer drücken: Strg, Enter oder Controllerknopf

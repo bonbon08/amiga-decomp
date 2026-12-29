@@ -1,0 +1,11 @@
+# Lemmings 2: The Tribes (3 Disketten)
+name Lemmings 2: The Tribes
+disk 5e6e04fd9bebd3d0
+input mouse
+nodisks
+info Maus oder Pfeiltasten/Controller + Feuer. LOAD und SAVE im Hauptmenü speichern ohne Diskette.
+blankdisk
+# Speichern und Laden verlangen eine eigene Diskette in Laufwerk 0: solange der Dialog offen ist, liegt sie dort
+borrow 9632c 96800 50ed038c23fc4c6f616400096b1423fc 4
+hint 9632c 96800 50ed038c23fc4c6f616400096b1423fc Einfach "Ready" anklicken: eine Diskette ist nicht nötig
+nowide Das Spiel zeichnet Lemminge und Fallen nur im 320 Pixel breiten Fenster; daneben wäre der Level leer.

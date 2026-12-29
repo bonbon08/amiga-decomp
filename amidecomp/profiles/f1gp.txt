@@ -1,0 +1,6 @@
+# Formula One Grand Prix (Cirrus Software, 1 Diskette)
+name Formula One Grand Prix
+disk 630fa53ab6af238a
+input joystick
+info Pfeile und Strg/Enter oder Controller: Auswahl und Fahren. F12: Einstellungen
+nowide Die Strecke wird für genau 320 Pixel gezeichnet; seitlich ist nichts vorhanden.

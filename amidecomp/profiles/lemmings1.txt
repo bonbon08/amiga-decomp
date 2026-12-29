@@ -1,0 +1,7 @@
+# Lemmings (2 Disketten)
+name Lemmings
+disk 1282330f5f1c1ea4
+input mouse
+nodisks
+info Maus oder Pfeiltasten/Controller + Feuer. Zwei Spieler: F12, "Spieler gleichzeitig: 2" (jeder mit eigenem Mauszeiger).
+nowide Das Spiel zeichnet Lemminge und Fallen nur im 320 Pixel breiten Fenster; daneben wäre der Level leer.

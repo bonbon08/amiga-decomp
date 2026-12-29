@@ -1,0 +1,11 @@
+# Bubble Bobble (Fassung mit Bootmenue und Lauftext)
+name Bubble Bobble
+disk 8832f24ffdd027f1
+input joystick
+players 2
+info Taste 1 oder 2: ein oder zwei Spieler. Pfeile und Strg: Spieler 1. F12: Einstellungen, auch "Spieler gleichzeitig: 2"
+nowide Jede Höhle ist genau einen Bildschirm groß, links und rechts gibt es nichts mehr.
+# Bootmenue und Vorspann warten auf die linke Maustaste: nach kurzer Zeit von selbst druecken
+press 298e 29e4 082d0005001f maus 50
+press 76190 76612 610a5379 maus 300
+hint 76190 76612 610a5379 Vorspann: geht gleich von selbst weiter (oder linke Maustaste)

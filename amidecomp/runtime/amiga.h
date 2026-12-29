@@ -21,8 +21,9 @@ extern int no_picture;
 extern int crashed;
 
 /* Eingaben: Bits 0 hoch 1 runter 2 links 3 rechts 4 Feuer 5 zweiter Knopf */
-extern u8 joy[2];
+extern u8 joy[4];                            /* Anschluss 1, 2 und die beiden am Vier-Spieler-Adapter */
 extern u8 mouse_x, mouse_y;
+extern u8 mouse2_x, mouse2_y, mouse2_on;     /* zweite Maus an Anschluss 2 */
 void key_event(int amiga_code, int down);
 
 /* In das Programm eingebaute Dateien (amidecomp bundle); Namen beginnen mit "@/" */
@@ -31,6 +32,7 @@ extern const Embedded embedded[];
 extern const char *const embedded_args[];
 FILE *res_open(const char *path, const char *mode);
 int disk_insert(const char *path);
+int disk_blank(void);                        /* leere Diskette fuer Spielstaende anhaengen */
 int disk_count(void);
 int disk_current(void);                      /* Nummer der Diskette in DF0 */
 const char *disk_name(int k);
@@ -47,7 +49,13 @@ void rm_sprite(int n, int x, int y, u16 a, u16 b);
 u64 now(void);
 int hle_call(Cpu *c);
 void hle_boot(void);
+void hle_copper(u32 at);
 int disk_read(int drive, u32 off, u8 *dst, u32 len);
+int disk_write(int drive, u32 off, const u8 *src, u32 len);    /* ganze Sektoren; bleibt ueber das Programmende hinaus */
+void disk_flush(void);                       /* Geschriebenes sofort ablegen */
+int disk_written(void);                      /* hat das Spiel je geschrieben? */
+extern int save_failed;                      /* Ablegen ging schief */
+int amiga_loading(void);
 int disk_sector(int k, u32 n, u8 *dst);      /* Sektor n der Diskette k, gleich in welchem Laufwerk */
 int disk_in_drive(int n);                    /* -1: leer */
 void irq_raise(int bit);

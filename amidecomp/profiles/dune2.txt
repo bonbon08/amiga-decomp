@@ -1,0 +1,11 @@
+# Dune II (deutsche Fassung, 5 Disketten)
+name Dune II
+disk 4b08328c734f2903
+input mouse
+savedisk DuneII_Save
+# Startmenue der Diskette: 1 = Spielstanddiskette anlegen (hier unnoetig), 2 = spielen
+type 2
+# Sprache: 1 Englisch, 2 Franzoesisch, 3 Deutsch
+type 3
+info Maus oder Pfeiltasten/Controller + Feuer. Gespeichert wird im Spiel unter "Optionen", ohne Diskette.
+nowide Dune II zeichnet nur den sichtbaren Kartenausschnitt; rechts sitzt die Bedienleiste.

@@ -30,6 +30,8 @@ out/port/game game.adf --hd 4 --smooth                  # start the translated g
 amidecomp bundle game.adf --learned out/port -o game    # put everything into one file
 ```
 
+Prefer a window? `amidecomp gui` walks you through the same steps and also takes disks apart, see [Graphical interface](docs/GUI.en.md).
+
 Code that was not reached while playing is run by the interpreter. Further runs with the same folder add to what was learned.
 **Not every game runs:** AmigaDOS is recreated only as far as the tested games need it; Workbench programs do not run. See [Tested games](docs/COMPATIBILITY.en.md).
 
@@ -37,6 +39,7 @@ Code that was not reached while playing is run by the interpreter. Further runs 
 
 | Page | Contents |
 |---|---|
+| [Graphical interface](docs/GUI.en.md) | everything with the mouse: translating, graphics packs, taking disks apart |
 | [Translating games to C](docs/GAMES.en.md) | translator, controls, network play, several disks, originals, single file, AGA |
 | [Remaster options](docs/REMASTER.en.md) | resolution, smoothing, graphics packs, widescreen profiles |
 | [Taking disks apart](docs/ANALYSIS.en.md) | files, graphics, sound, unpackers, assembly, pseudo-C |

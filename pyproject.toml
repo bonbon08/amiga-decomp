@@ -17,6 +17,7 @@ dependencies = ["capstone>=5", "pillow>=10"]
 [project.optional-dependencies]
 dev = ["pytest", "unicorn>=2.1"]
 emu = ["unicorn>=2.1"]
+gui = ["PySide6>=6.7"]
 
 [project.scripts]
 amidecomp = "amidecomp.cli:main"

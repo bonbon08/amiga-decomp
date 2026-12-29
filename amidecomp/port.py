@@ -122,6 +122,11 @@ def _embedded_disks(disks: list[Path]) -> dict[str, Path]:
     return {f"@/{p.name}": p for p in disks} if len({p.name for p in disks}) == len(disks) else {f"@/{i}_{p.name}": p for i, p in enumerate(disks, 1)}
 
 
+def exe_name(disk: Path) -> str:
+    """So heisst das uebersetzte Programm im Ausgabeordner."""
+    return disk.stem.replace(" ", "_")
+
+
 def disk_id(path: Path) -> str:
     """Kennung wie in der Laufzeit (FNV-1a, 64 Bit); so heisst auch der Ordner mit den Spielstaenden."""
     h = 1469598103934665603
@@ -257,7 +262,7 @@ def port(disks: list[Path], out: Path, inputs: list[Path], frames: int, play: bo
     out.mkdir(parents=True, exist_ok=True)
     learn = out / "learn"
     learn.mkdir(exist_ok=True)
-    exe = out / disks[0].stem.replace(" ", "_")
+    exe = out / exe_name(disks[0])
 
     def layers() -> list[recomp.Layer]:
         return learned_layers(learn, log)

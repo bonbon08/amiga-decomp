@@ -18,6 +18,7 @@ amidecomp itself is licensed under GPL-3.0-or-later (see [LICENSE](LICENSE)).
 | [Pillow](https://github.com/python-pillow/Pillow) | images | MIT-CMU |
 | [SDL 2](https://github.com/libsdl-org/SDL) | window, sound and input of built programs; `bundle` and `aga` download and link it statically | Zlib |
 | [Unicorn](https://github.com/unicorn-engine/unicorn) | optional: tests and Turrican II sound export | GPL-2.0 |
+| [PySide6 / Qt](https://doc.qt.io/qtforpython-6/) | optional: graphical interface | LGPL-3.0 |
 | [Ghidra](https://github.com/NationalSecurityAgency/ghidra) | optional: pseudo-C | Apache-2.0 |
 
 ## Not included and not covered

@@ -30,6 +30,8 @@ out/port/spiel spiel.adf --hd 4 --smooth                 # übersetztes Spiel st
 amidecomp bundle spiel.adf --learned out/port -o spiel   # alles in eine Datei packen
 ```
 
+Lieber mit Fenster? `amidecomp gui` führt durch dieselben Schritte und zerlegt auch Disketten, siehe [Grafische Oberfläche](docs/GUI.md).
+
 Was beim Spielen nicht erreicht wurde, führt der Interpreter aus. Weitere Läufe mit demselben Ordner ergänzen das Gelernte.
 **Nicht jedes Spiel läuft:** AmigaDOS ist nur so weit nachgebaut, wie die getesteten Spiele es brauchen; Workbench-Programme laufen nicht. Siehe [Getestete Spiele](docs/COMPATIBILITY.md).
 
@@ -37,6 +39,7 @@ Was beim Spielen nicht erreicht wurde, führt der Interpreter aus. Weitere Läuf
 
 | Seite | Inhalt |
 |---|---|
+| [Grafische Oberfläche](docs/GUI.md) | alles mit der Maus: übersetzen, Grafikpakete, zerlegen |
 | [Spiele nach C übersetzen](docs/GAMES.md) | Übersetzer, Bedienung, Netzwerkspiel, mehrere Disketten, Originale, Einzeldatei, AGA |
 | [Remaster-Optionen](docs/REMASTER.md) | Auflösung, Glättung, Grafikpakete, Breitbildprofile |
 | [Disketten zerlegen](docs/ANALYSIS.md) | Dateien, Grafik, Klang, Entpacker, Assembler, Pseudo-C |

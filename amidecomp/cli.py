@@ -292,6 +292,15 @@ def cmd_pack(a) -> int:
     return 0
 
 
+def cmd_gui(a) -> int:
+    try:
+        from . import gui
+    except ImportError as e:
+        print(f"Fehler: {e}", file=sys.stderr)
+        return 1
+    return gui.main(a.disks)
+
+
 def _warnings(adf: Adf) -> int:
     for w in adf.warnings:
         print(f"Warnung: {w}", file=sys.stderr)
@@ -398,6 +407,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--dump", action="append", help="Mitschrift aus --dump-gfx (mehrfach moeglich)")
     s.add_argument("--auto", action="store_true", help="hd/ automatisch als 4x-Fassung erzeugen")
     s.set_defaults(func=cmd_pack)
+
+    s = sub.add_parser("gui", help="grafische Oberflaeche starten (braucht PySide6)")
+    s.add_argument("disks", nargs="*", help="Disketten, die gleich geoeffnet werden")
+    s.set_defaults(func=cmd_gui)
     return p
 
 

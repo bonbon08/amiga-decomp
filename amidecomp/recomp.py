@@ -11,8 +11,9 @@ from bisect import bisect_left
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from .m68k2c import Illegal, Literal, emit
+from .m68k2c import ALL, CC, CC_READS, Illegal, Literal, Symbolic, emit, length020
 
+SEEN = 10        # Bytes je Befehl im Protokoll
 MAX_CHUNK = 300  # Befehle je C-Funktion, haelt den Compiler schnell
 
 
@@ -25,6 +26,7 @@ class Layer:
     split: set[int] = field(default_factory=set)           # Bloecke, die fuer sich allein gelten sollen
     single: set[int] = field(default_factory=set)          # im Einzelschritt (Trace-Bit) gelaufen: genau ein Befehl je Stueck
     trap: set[int] = field(default_factory=set)            # ungueltige Befehle: loesen nur ihre Ausnahme aus
+    aga: bool = False                                      # 68020
 
     def word(self, a: int) -> int:
         return self.mem[a] << 8 | self.mem[a + 1]
@@ -40,26 +42,76 @@ def _target(op: int, addr: int, word) -> int | None:
     return addr + 2 + ((word(addr + 2) ^ 0x8000) - 0x8000) & 0xFFFFFF
 
 
+def _known(op: int) -> bool:
+    try:
+        emit(Symbolic(op))
+        return True
+    except Illegal:
+        return False
+
+
 def _emit(layer: Layer, addr: int, need: bool = True) -> Literal:
+    x = _emit_any(layer, addr, need)
+    if x.pos - addr > SEEN:
+        raise Illegal      # laenger als das Protokoll: Interpreter
+    return x
+
+
+def _emit020(layer: Layer, x: Literal, op: int, addr: int) -> Literal:
+    """Befehle, die nur der 68020 kennt: Aufruf der C-Routine mit festem Opcode"""
+    size = length020(op, layer.word, addr)
+    if size is None:
+        raise Illegal
+    x.out, x.n, x.pos, x.cycles = [], 0, addr + size, 0     # die Takte zaehlt op020
+    x.flags(reads=ALL)
+    x.add(f"c->pc = {addr + 2:#x}; if (!op020(c, {op:#x})) {{ c->pc = {addr:#x}; exception(c, 4); return; }}")
+    x.add(f"if (c->pc != {x.pos:#x}) return;")
+    x.ends = op == 0x4E74
+    return x
+
+
+def _emit_any(layer: Layer, addr: int, need: bool = True) -> Literal:
     op = layer.word(addr)
     if addr in layer.variable or addr + 1 in layer.variable:
         raise Illegal
+    if layer.aga and op & 0xF0FF == 0x60FF:                 # bra.l, bsr.l, bcc.l
+        if any(addr + i in layer.variable for i in range(2, 6)):
+            raise Illegal
+        t = addr + 2 + (layer.word(addr + 2) << 16 | layer.word(addr + 4)) & 0xFFFFFF
+        if t & 1:
+            raise Illegal
+        x = Literal(op, addr, layer.word, layer.variable, t)
+        x.cycles, x.need = 12, need
+        k = op >> 8 & 15
+        x.pos = addr + 6
+        if k == 1:
+            x.ends = True
+            x.add(f"CALL({t:#x}, {x.pos:#x});")
+        else:
+            x.flags(reads=CC_READS[k])
+            x.branch(None if k == 0 else CC[k], False)
+        return x
     t = _target(op, addr, layer.word)
     if t is not None and (op & 0xFF == 0 or op >> 12 == 5) and (addr + 2 in layer.variable or addr + 3 in layer.variable):
         t = None       # veraendertes Sprungziel: wird zur Laufzeit gelesen
     if t is not None and t & 1:
         raise Illegal
     x = Literal(op, addr, layer.word, layer.variable, t)
-    x.need = need
+    x.need, x.aga = need, layer.aga
     if addr in layer.trap:
         x.pos, x.cycles, x.ends = addr + 2, 34, True
         x.add(f"c->pc = {addr:#x}; exception(c, {10 if op >> 12 == 10 else 11 if op >> 12 == 15 else 4}); return;")
         return x
-    emit(x)
+    try:
+        emit(x)
+    except Illegal:
+        if not layer.aga:
+            raise
+        return _emit020(layer, x, op, addr)
     return x
 
 
-def load_trace(text: str) -> list[Layer]:
+def load_trace(text: str, aga: bool = False) -> list[Layer]:
     """Liest das Protokoll der Laufzeit: je Zeile Adresse und 10 Bytes ab dem ausgefuehrten Befehl.
     "! Adresse": hier war das uebersetzte Stueck veraltet, weil sich Bytes in seiner Nachbarschaft geaendert hatten."""
     seen: dict[int, dict[bytes, None]] = {}
@@ -79,10 +131,14 @@ def load_trace(text: str) -> list[Layer]:
         for b in seen[addr]:
             forms.setdefault(b[0] << 8 | b[1], []).append(b)
         for op, variants in forms.items():
-            probe = Layer(dict(enumerate(variants[0], addr)))
+            probe = Layer(dict(enumerate(variants[0], addr)), aga=aga)
             try:
                 size = _emit(probe, addr).pos - addr
+            except KeyError:                     # laenger als die mitgeschriebenen Bytes
+                continue
             except Illegal:
+                if _known(op) or (aga and (op & 0xF0FF == 0x60FF or length020(op, lambda a: 0, addr) is not None)):
+                    continue
                 probe.trap.add(addr)
                 size = 2
             data = variants[0][:size]
@@ -100,7 +156,7 @@ def load_trace(text: str) -> list[Layer]:
                     best, rank = lay, r
             lay = best
             if lay is None:
-                lay = Layer()
+                lay = Layer(aga=aga)
                 layers.append(lay)
             for v in variants:
                 for i in range(size, len(v)):
@@ -222,9 +278,10 @@ class Translator:
                     x = _emit(layer, a, need=False)
                 live = (live - x.writes) | x.reads
                 text.append((f"I{a:x}: " if a != block[0] else "") + self._statement(x, inside, run))
-            cost = rest = sum(items[a].cycles for a in block)
+            takte = (lambda a: items[a].cycles // 4) if layer.aga else (lambda a: items[a].cycles)     # wie CYC in cpu.h
+            cost = rest = sum(map(takte, block))
             for a in block[1:]:                   # auch mitten im Block einsteigen: nur die restlichen Takte zaehlen
-                rest -= items[self._before(block, a)].cycles
+                rest -= takte(self._before(block, a))
                 middle.append(f"case {a:#x}: c->cyc -= {rest}; goto I{a:x};")
             body.append(f"L{block[0]:x}: BLOCK({block[0]:#x}, {cost});")
             body += reversed(text)

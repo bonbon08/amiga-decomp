@@ -15,20 +15,21 @@ from pathlib import Path
 from .m68k2c import Illegal
 from .recomp import Layer, _emit
 
-SIZE = 0x100000
+SIZE = 0x100000        # Speicher; mit AGA 10 MB
+SIZE_AGA = 0xA00000
 NEAR = 0x1000
 _CONST = re.compile(r"0x[0-9a-f]+")
 NO_RETURN = {0x4E75, 0x4E73, 0x4E77}
 
 
 @lru_cache(maxsize=None)
-def decode(addr: int, b: bytes) -> tuple[int, bool, tuple[int, ...], tuple[int, ...]] | None:
+def decode(addr: int, b: bytes, aga: bool = False) -> tuple[int, bool, tuple[int, ...], tuple[int, ...]] | None:
     """Laenge, laeuft danach weiter?, sichere Ziele, moegliche Zeiger"""
     op = b[0] << 8 | b[1]
     if op == 0 or op >> 12 in (10, 15):
         return None
     try:
-        x = _emit(Layer(dict(enumerate(b, addr))), addr)
+        x = _emit(Layer(dict(enumerate(b, addr)), aga=aga), addr)
     except (Illegal, KeyError):
         return None
     sure, maybe = [], []
@@ -41,11 +42,11 @@ def decode(addr: int, b: bytes) -> tuple[int, bool, tuple[int, ...], tuple[int, 
                 sure.append(int(_CONST.match(s, i + len(word) - 2).group(), 16))
         if not sure:
             maybe += [int(c, 16) for c in _CONST.findall(s)]
-    jump = op & 0xFFC0 == 0x4EC0 or op >> 8 == 0x60
+    jump = op & 0xFFC0 == 0x4EC0 or op >> 8 == 0x60 or op == 0x4E74
     return x.pos - addr, not (op in NO_RETURN or jump), tuple(sure), tuple(maybe)
 
 
-def snapshots(path: Path):
+def snapshots(path: Path, SIZE: int = SIZE):
     """Liefert nacheinander den Speicher (None, wo nichts bekannt ist, steht in `have`)."""
     data, at = path.read_bytes(), 0
     ram, have = bytearray(SIZE + 16), bytearray(SIZE >> 8)
@@ -63,8 +64,8 @@ def snapshots(path: Path):
 
 
 class Explorer:
-    def __init__(self, seen: dict[int, set[bytes]]):
-        self.seen = seen
+    def __init__(self, seen: dict[int, set[bytes]], aga: bool = False):
+        self.seen, self.aga, self.size = seen, aga, SIZE_AGA if aga else SIZE
         self.found: dict[int, set[bytes]] = {}
         self.done: set[bytes] = set()
 
@@ -72,6 +73,11 @@ class Explorer:
         return "".join(f"{a:x} {b.hex()}\n" for a in sorted(self.found) for b in sorted(self.found[a]))
 
     def snapshot(self, ram: bytearray, have: bytearray) -> None:
+        SIZE, high = self.size, self.size >> 16
+
+        def decode(a: int, b: bytes):
+            return globals()["decode"](a, b, self.aga)
+
         owner = bytearray(SIZE + 16)                # 1 Anfang, 2 Inneres eines Befehls
         todo: list[int] = []
         starts = []
@@ -174,7 +180,7 @@ class Explorer:
         for p in range(SIZE >> 8):                  # Zeiger in Daten rund um den Code
             if code[p] and have[p]:
                 for a in range(p << 8, (p << 8) + 256, 2):
-                    if not owner[a] and not ram[a] and ram[a + 1] < 16:
+                    if not owner[a] and not ram[a] and ram[a + 1] < high:
                         v = int.from_bytes(ram[a:a + 4], "big")
                         if not v & 1 and v >= 0x400 and code[v >> 8]:
                             maybe.append(v)
@@ -190,14 +196,14 @@ class Explorer:
                     drain()
 
 
-def explore(traces: str, images: list[Path]) -> str:
+def explore(traces: str, images: list[Path], aga: bool = False) -> str:
     seen: dict[int, set[bytes]] = {}
     for line in traces.splitlines():
         a, _, b = line.partition(" ")
         if b and a not in "!*":
             seen.setdefault(int(a, 16), set()).add(bytes.fromhex(b))
-    e = Explorer(seen)
+    e = Explorer(seen, aga)
     for path in images:
-        for ram, have in snapshots(path):
+        for ram, have in snapshots(path, e.size):
             e.snapshot(ram, have)
     return e.lines()

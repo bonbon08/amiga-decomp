@@ -1,0 +1,238 @@
+8250 start
+9950 end
+2500 joy0 16
+2508 joy0 0
+2900 mouse 60 60
+2902 mouse 60 60
+2904 mouse 10 32
+2960 joy0 16
+2968 joy0 0
+3500 joy0 16
+3508 joy0 0
+4000 joy0 16
+4008 joy0 0
+4100 mouse -60 -50
+4200 joy0 16
+4208 joy0 0
+4700 joy0 16
+4708 joy0 0
+5200 joy0 16
+5208 joy0 0
+5600 mouse 60 60
+5602 mouse 53 14
+5700 joy0 16
+5708 joy0 0
+6300 joy0 16
+6308 joy0 0
+6900 joy0 16
+6908 joy0 0
+7500 joy0 16
+7508 joy0 0
+8100 joy0 16
+8108 joy0 0
+8700 joy0 16
+8708 joy0 0
+8800 mouse 8 -14
+8801 mouse 8 -14
+8802 mouse 8 -14
+8803 mouse 8 -14
+8808 joy0 16
+8814 joy0 0
+8838 mouse -21 -6
+8839 mouse -21 -6
+8840 mouse -21 -6
+8841 mouse -21 -6
+8846 joy0 16
+8852 joy0 0
+8863 mouse 19 8
+8864 mouse 19 8
+8865 mouse 19 8
+8866 mouse 19 8
+8871 joy0 16
+8877 joy0 0
+8894 mouse 20 -11
+8895 mouse 20 -11
+8896 mouse 20 -11
+8897 mouse 20 -11
+8902 joy0 16
+8908 joy0 0
+8920 mouse 27 5
+8921 mouse 27 5
+8922 mouse 27 5
+8923 mouse 27 5
+8928 joy0 16
+8934 joy0 0
+8965 mouse 4 -10
+8966 mouse 4 -10
+8967 mouse 4 -10
+8968 mouse 4 -10
+8973 joy0 16
+8979 joy0 0
+9004 mouse 27 18
+9005 mouse 27 18
+9006 mouse 27 18
+9007 mouse 27 18
+9012 joy0 16
+9018 joy0 0
+9049 mouse -25 15
+9050 mouse -25 15
+9051 mouse -25 15
+9052 mouse -25 15
+9057 joy0 16
+9063 joy0 0
+9094 mouse 10 -1
+9095 mouse 10 -1
+9096 mouse 10 -1
+9097 mouse 10 -1
+9102 joy0 16
+9108 joy0 0
+9120 mouse 1 -7
+9121 mouse 1 -7
+9122 mouse 1 -7
+9123 mouse 1 -7
+9128 joy0 16
+9134 joy0 0
+9156 mouse -25 8
+9157 mouse -25 8
+9158 mouse -25 8
+9159 mouse -25 8
+9164 joy0 16
+9170 joy0 0
+9197 mouse 26 -13
+9198 mouse 26 -13
+9199 mouse 26 -13
+9200 mouse 26 -13
+9205 joy0 16
+9211 joy0 0
+9234 mouse -23 -4
+9235 mouse -23 -4
+9236 mouse -23 -4
+9237 mouse -23 -4
+9242 joy0 16
+9248 joy0 0
+9267 mouse -16 -12
+9268 mouse -16 -12
+9269 mouse -16 -12
+9270 mouse -16 -12
+9275 joy0 16
+9281 joy0 0
+9302 mouse 1 15
+9303 mouse 1 15
+9304 mouse 1 15
+9305 mouse 1 15
+9310 joy0 16
+9316 joy0 0
+9323 mouse 0 9
+9324 mouse 0 9
+9325 mouse 0 9
+9326 mouse 0 9
+9331 joy0 16
+9337 joy0 0
+9371 mouse -21 11
+9372 mouse -21 11
+9373 mouse -21 11
+9374 mouse -21 11
+9379 joy0 16
+9385 joy0 0
+9398 mouse 1 -10
+9399 mouse 1 -10
+9400 mouse 1 -10
+9401 mouse 1 -10
+9406 joy0 16
+9412 joy0 0
+9435 mouse 8 -20
+9436 mouse 8 -20
+9437 mouse 8 -20
+9438 mouse 8 -20
+9443 joy0 16
+9449 joy0 0
+9460 mouse 23 0
+9461 mouse 23 0
+9462 mouse 23 0
+9463 mouse 23 0
+9468 joy0 16
+9474 joy0 0
+9494 mouse 14 16
+9495 mouse 14 16
+9496 mouse 14 16
+9497 mouse 14 16
+9502 joy0 16
+9508 joy0 0
+9529 mouse 12 -2
+9530 mouse 12 -2
+9531 mouse 12 -2
+9532 mouse 12 -2
+9537 joy0 16
+9543 joy0 0
+9575 mouse -1 3
+9576 mouse -1 3
+9577 mouse -1 3
+9578 mouse -1 3
+9583 joy0 16
+9589 joy0 0
+9608 mouse -4 -16
+9609 mouse -4 -16
+9610 mouse -4 -16
+9611 mouse -4 -16
+9616 joy0 16
+9622 joy0 0
+9633 mouse 10 3
+9634 mouse 10 3
+9635 mouse 10 3
+9636 mouse 10 3
+9641 joy0 16
+9647 joy0 0
+9673 mouse 11 -19
+9674 mouse 11 -19
+9675 mouse 11 -19
+9676 mouse 11 -19
+9681 joy0 16
+9687 joy0 0
+9693 mouse 9 -18
+9694 mouse 9 -18
+9695 mouse 9 -18
+9696 mouse 9 -18
+9701 joy0 16
+9707 joy0 0
+9734 mouse 17 1
+9735 mouse 17 1
+9736 mouse 17 1
+9737 mouse 17 1
+9742 joy0 16
+9748 joy0 0
+9779 mouse -24 12
+9780 mouse -24 12
+9781 mouse -24 12
+9782 mouse -24 12
+9787 joy0 16
+9793 joy0 0
+9814 mouse 1 -11
+9815 mouse 1 -11
+9816 mouse 1 -11
+9817 mouse 1 -11
+9822 joy0 16
+9828 joy0 0
+9835 mouse -17 6
+9836 mouse -17 6
+9837 mouse -17 6
+9838 mouse -17 6
+9843 joy0 16
+9849 joy0 0
+9875 mouse -22 1
+9876 mouse -22 1
+9877 mouse -22 1
+9878 mouse -22 1
+9883 joy0 16
+9889 joy0 0
+9898 mouse 25 3
+9899 mouse 25 3
+9900 mouse 25 3
+9901 mouse 25 3
+9906 joy0 16
+9912 joy0 0
+9928 mouse 0 13
+9929 mouse 0 13
+9930 mouse 0 13
+9931 mouse 0 13
+9936 joy0 16
+9942 joy0 0

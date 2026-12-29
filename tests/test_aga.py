@@ -3,6 +3,7 @@ import ctypes as C
 import random
 import shutil
 import subprocess
+import zlib
 from pathlib import Path
 
 import pytest
@@ -147,3 +148,53 @@ def test_palette_and_extra_drive(tmp_path):
     ram = (tmp_path / "ram").read_bytes()
     assert not ram[0x6100] & 32 and ram[0x6101] & 32
     assert (tmp_path / "000003.ppm").read_bytes()[-3:] == bytes.fromhex("a35007")
+
+
+def test_translated_68020_matches_interpreter(tmp_path):
+    """Dieselben Befehlsformen uebersetzt und interpretiert, samt Taktzahl."""
+    rnd = random.Random(9)
+    lay, places, at = recomp.Layer(aga=True), [], 0x40000
+    for _ in range(1500):
+        name, code = candidate(rnd)
+        full = code + b"\x4e\x71\x4e\x75"
+        lay.mem.update(enumerate(full, at))
+        lay.insns |= {at, at + len(code) - (2 if name == "bcc" else 0), at + len(code), at + len(code) + 2}
+        places.append((name, at, full))
+        at += len(full)
+    tr = recomp.Translator()
+    tr.add(lay)
+    assert tr.skipped == 0
+    units = {"interp.c": m68k2c.interpreter_source(), "code.c": tr.source(), "stub.c": STUB, **{n: (RT / n).read_text() for n in ("cpu.c", "cpu020.c", "recomp.c")}}
+    out = tmp_path / "lib.so"
+    subprocess.run(["gcc", "-shared", "-o", str(out), *map(str, port.compile_all(units, ["-fPIC", "-DAGA=1"]))], check=True)
+    dll = C.CDLL(str(out))
+    dll.recomp_init()
+    ram, use = (C.c_uint8 * 0xA00000).in_dll(dll, "ram"), C.c_int.in_dll(dll, "use_translated")
+    native = C.c_uint64.in_dll(dll, "n_native")
+    image = rnd.randbytes(0x100000)
+    data = memoryview(ram)[0x100000:0x200000]
+    for _, pc, code in places:
+        C.memmove(C.addressof(ram) + pc, code, len(code))
+    dll.recomp_flush()
+    for name, pc, code in places:
+        regs = [rnd.choice(VALUES) if rnd.random() < .3 else rnd.getrandbits(32) >> rnd.choice((0, 8, 18, 24)) for _ in range(8)]
+        if name in ("index", "lang"):
+            regs = [r & 0xFFFF for r in regs]
+        addrs, ccr, got = [rnd.randrange(0x80000, 0x90000) * 2 for _ in range(8)], [rnd.randrange(2) for _ in range(5)], []
+        for mode in (0, 1):
+            C.memmove(C.addressof(ram) + 0x100000, image, 0x100000)
+            c = Cpu(pc=pc, s=1, imask=7)
+            c.d[:], c.a[:] = regs, addrs
+            c.a[7] = 0x1F0000
+            ram[0x1F0000:0x1F0004] = b"\0\x20\0\0"
+            c.x, c.n, c.z, c.v, c.c = ccr
+            use.value, used = mode, 0
+            for _ in range(12):
+                if c.pc in (0x200000, 0) or c.pc > 0x90000:
+                    break
+                c.cyc, c.debt = 1, 0
+                dll.cpu_run(C.byref(c))
+                used += 1 - c.cyc
+            got.append((c.pc, list(c.d), list(c.a), c.ccr(), used, zlib.crc32(data)))
+        assert got[0] == got[1], (name, code.hex())
+    assert native.value > len(places)

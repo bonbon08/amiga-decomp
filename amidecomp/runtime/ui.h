@@ -21,6 +21,8 @@ enum { SRC_ALL, SRC_KEYBOARD, SRC_PAD, SRC_RAW };
 enum { WHO_AUTO, WHO_OFF = 5 };              /* dazwischen Spieler 1 bis 4 */
 typedef struct {
     int fullscreen, aspect, integer, volume, port1, source, autofire, slot;
+    int start;                               /* Startmenue zeigen */
+    char address[64];                        /* zuletzt beigetretenes Netzwerkspiel */
     int wide, sky, smooth, scale;            /* -1: wie auf der Befehlszeile */
     char guid[40], pad_name[80], audio[128];
     Bind key[A_N][2], key2[A_STICK];
@@ -56,8 +58,12 @@ void input_key(const SDL_KeyboardEvent *k);
 void input_release(void);                     /* alles loslassen, Gehaltenes bis zum Loslassen ignorieren */
 
 /* Menue */
-enum { DO_NOTHING, DO_CLOSE, DO_RESTART, DO_QUIT, DO_STEP, DO_AUDIO, DO_TONE, DO_WINDOW, DO_MENU, DO_SAVE, DO_LOAD, DO_SOURCE };
+enum { DO_NOTHING, DO_CLOSE, DO_RESTART, DO_QUIT, DO_STEP, DO_AUDIO, DO_TONE, DO_WINDOW, DO_MENU, DO_SAVE, DO_LOAD, DO_SOURCE, DO_PLAY, DO_TITLE, DO_NET };
 extern int menu_open;
+extern int starting;                          /* Startmenue: dahinter spielt sich das Spiel selbst */
+void menu_start(void);                       /* Startmenue zeigen */
+void menu_note(const char *s);
+const char *menu_variant(void);              /* gewaehlte Reihenfolge der Disketten oder 0 */
 extern int audio_ok;
 void ui_init(SDL_Renderer *r);
 void ui_text(SDL_Renderer *r, float x, float y, float scale, u32 color, const char *s);

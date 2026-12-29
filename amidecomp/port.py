@@ -16,7 +16,8 @@ from . import explore, m68k2c, recomp
 RUNTIME = Path(__file__).parent / "runtime"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "amidecomp"
 PROFILES = Path(__file__).parent / "profiles"
-SOURCES = ["cpu.c", "cpu020.c", "recomp.c", "amiga.c", "hle.c", "dos.c", "main.c", "window.c", "menu.c", "input.c", "remaster.c", "profile.c", "objects.c", "state.c"]
+DEMOS = Path(__file__).parent / "demos"
+SOURCES = ["cpu.c", "cpu020.c", "recomp.c", "amiga.c", "hle.c", "dos.c", "main.c", "window.c", "menu.c", "input.c", "remaster.c", "profile.c", "objects.c", "state.c", "net.c", "script.c"]
 
 
 class PortError(Exception):
@@ -141,23 +142,54 @@ def profile_for(disk: Path) -> Path | None:
     return None
 
 
-def learned_layers(folder: Path, log=print) -> list[recomp.Layer]:
+def learned_layers(folder: Path, log=print, aga: bool = False) -> list[recomp.Layer]:
     """Alles aus den Messlaeufen: Ausgefuehrtes zuerst, dann was sich in den Speicherabbildern noch an Code findet."""
     text = "".join(p.read_text() for p in sorted(folder.glob("*.txt")))
     images = sorted(folder.glob("*.ram"))
-    layers = recomp.load_trace(text)
+    layers = recomp.load_trace(text, aga)
     if images:
-        key = hashlib.sha256("\0".join([text, (Path(__file__).parent / "explore.py").read_text(), *(hashlib.sha256(p.read_bytes()).hexdigest() for p in images)]).encode()).hexdigest()[:24]
+        key = hashlib.sha256("\0".join([str(aga), text, (Path(__file__).parent / "recomp.py").read_text(), (Path(__file__).parent / "m68k2c.py").read_text(), (Path(__file__).parent / "explore.py").read_text(), *(hashlib.sha256(p.read_bytes()).hexdigest() for p in images)]).encode()).hexdigest()[:24]
         CACHE.mkdir(parents=True, exist_ok=True)
         cached = CACHE / f"{key}.zeilen"
         if not cached.exists():
             tmp = cached.with_suffix(f".{os.getpid()}")
-            tmp.write_text(explore.explore(text, images))
+            tmp.write_text(explore.explore(text, images, aga))
             tmp.replace(cached)
-        more = recomp.load_trace(cached.read_text())
+        more = recomp.load_trace(cached.read_text(), aga)
         log(f"{sum(len(x.insns) for x in layers)} Befehle ausgefuehrt, {sum(len(x.insns) for x in more)} weitere im Speicher gefunden")
         layers += more
     return layers
+
+
+def demo_for(disk: Path, profile: Path | None) -> tuple[Path, int] | None:
+    """Eingabeskript der Vorfuehrung hinter dem Startmenue und das Bild, ab dem sie laeuft ("N start")."""
+    for name in (disk_id(disk), profile.stem if profile else ""):
+        p = DEMOS / f"{name}.txt"
+        if name and p.is_file():
+            start = [int(z.split()[0]) for z in p.read_text().splitlines() if z.split()[1:] == ["start"]]
+            return p, start[0] if start else 0
+    return None
+
+
+def _with_demo(exe: Path, disk: Path, profile: Path | None, files: dict[str, Path], opts: list[str], make, log) -> None:
+    """Baut das Programm; gibt es eine Vorfuehrung, spielt es einmal bis zu deren Anfang und nimmt den Speicherstand mit auf."""
+    make(_embed_source(files, opts))
+    if not (demo := demo_for(disk, profile)):
+        return
+    script, start = demo
+    files = {**files, "@/demo/eingabe.txt": script}
+    opts = [*opts, "--demo-input", "@/demo/eingabe.txt"]
+    with tempfile.TemporaryDirectory() as tmp:
+        state = Path(tmp) / "anfang.bin"
+        if start:
+            log(f"Vorfuehrung: spiele bis Bild {start}")
+            r = subprocess.run([str(exe.resolve()), "--frames", str(start), "--input", str(script.resolve()), "--no-picture", "--save-state", str(state)],
+                               capture_output=True, text=True, env={**os.environ, "XDG_DATA_HOME": tmp})
+            if r.returncode or not state.is_file():
+                raise PortError(f"Vorfuehrung: {(r.stdout + r.stderr)[-500:]}")
+            files["@/demo/anfang.bin"] = state
+            opts += ["--demo-state", "@/demo/anfang.bin"]
+        make(_embed_source(files, opts))
 
 
 def bundle(disks: list[Path], learned: Path, exe: Path, profile: Path | None, pack: Path | None, args: list[str], log=print) -> Path:
@@ -177,19 +209,22 @@ def bundle(disks: list[Path], learned: Path, exe: Path, profile: Path | None, pa
         if not p.is_file():
             raise PortError(f"{p} fehlt")
     sdl = static_sdl(log)
-    build(exe, learned_layers(learned / "learn", log), _embed_source(files, opts + args), sdl)
+    layers = learned_layers(learned / "learn", log)
+    _with_demo(exe, disks[0], profile, files, opts + args, lambda embed: build(exe, layers, embed, sdl), log)
     return exe
 
 
-def aga(disks: list[Path], exe: Path, log=print) -> Path:
-    """Programm fuer AGA-Spiele (68020) mit eingebauten Disketten; laeuft vollstaendig im Interpreter."""
+def aga(disks: list[Path], exe: Path, log=print, learned: Path | None = None) -> Path:
+    """Programm fuer AGA-Spiele (68020) mit eingebauten Disketten. Ohne Messlaeufe (`learned`/learn) laeuft alles im Interpreter."""
     files = _embedded_disks(disks)
     opts = list(files)
     if profile := profile_for(disks[0]):
         log(f"Profil: {profile.stem}")
         files[f"@/profile/{profile.name}"] = profile
         opts += ["--profile", f"@/profile/{profile.name}"]
-    build(exe, [], _embed_source(files, opts), static_sdl(log), aga=True)
+    sdl = static_sdl(log)
+    layers = learned_layers(learned / "learn", log, aga=True) if learned else []
+    _with_demo(exe, disks[0], profile, files, opts, lambda embed: build(exe, layers, embed, sdl, aga=True), log)
     return exe
 
 
@@ -204,7 +239,8 @@ def build(exe: Path, layers: list[recomp.Layer], embed: str | None = None, sdl_c
     units = {n: (RUNTIME / n).read_text() for n in SOURCES}
     units["interp.c"] = m68k2c.interpreter_source()
     units |= tr.units()
-    units["embed.c"] = embed or _embed_source({}, [])
+    build_id = hashlib.sha256("\0".join(units[n] for n in sorted(units)).encode()).hexdigest()[:16]
+    units["embed.c"] = (embed or _embed_source({}, [])) + f"const unsigned long long build_id = 0x{build_id}ull;\n"
     exe.parent.mkdir(parents=True, exist_ok=True)
     if embed is None:
         (exe.parent / "code.c").write_text(tr.source())

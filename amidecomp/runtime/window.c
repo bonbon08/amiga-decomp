@@ -5,6 +5,8 @@
 #include "ui.h"
 #include "state.h"
 #include "profile.h"
+#include "net.h"
+#include "script.h"
 
 static SDL_AudioDeviceID dev;
 static i16 mix[8192][2];
@@ -26,7 +28,7 @@ static void audio_frame(int mute) {
     int queued = SDL_GetQueuedAudioSize(dev) / 4;
     if (queued > AUDIO_RATE / 6) return;      /* Rueckstand begrenzen, sonst hinkt der Ton nach */
     if (!queued) { static const i16 gap[AUDIO_RATE / 20][2]; SDL_QueueAudio(dev, gap, sizeof gap); }
-    int gain = set.volume * set.volume * 256 / 10000;
+    int gain = set.volume * set.volume * 256 / 10000 / (starting ? 3 : 1);
     for (int i = 0; i < n * 2; i++) mix[0][i] = mix[0][i] * gain >> 8;
     SDL_QueueAudio(dev, mix, n * 4);
 }
@@ -60,7 +62,7 @@ static void apply_window(SDL_Window *w) {
 /* Meldung unten im Bild */
 static char toast[200];
 static int toast_left;
-static void state_action(int save) {
+static int state_action(int save) {
     char path[1000];
     state_path(set.slot, path, sizeof path);
     const char *err = save ? state_save(path) : state_load(path);
@@ -68,7 +70,37 @@ static void state_action(int save) {
     else snprintf(toast, sizeof toast, "Platz %d %s", set.slot, save ? "gespeichert" : "geladen");
     toast_left = 100;
     if (!save && !err && dev) SDL_ClearQueuedAudio(dev);
+    return !err;
 }
+/* -- Vorfuehrung hinter dem Startmenue: gespeicherter Anfang und Eingabeskript, sonst laeuft der Vorspann des Spiels -- */
+extern const char *demo_state, *demo_input;
+extern int start_menu;
+static int demo_on;
+static void demo_begin(void) {
+    disks_order(0);
+    disks_fresh(1);
+    amiga_boot();
+    memset(joy, 0, 4);
+    mouse2_on = 0;
+    demo_on = demo_input && script_load(demo_input);
+    if (demo_on && demo_state) { const char *e = state_load(demo_state); if (e) { fprintf(stderr, "Vorfuehrung: %s\n", e); demo_on = 0; amiga_boot(); } }
+    if (demo_on) script_seek(frame_count);
+}
+static void demo_frame(void) {
+    if (crashed || (demo_on && frame_count >= script_end())) demo_begin();
+    for (int k = 0; k < 4; k++) {
+        u8 stick[2] = {0, 0};
+        static i16 skip[8192][2];
+        if (k) audio_take(skip[0], 8192);
+        if (demo_on) { script_step(frame_count, stick); joy[0] = stick[0]; joy[1] = stick[1]; }
+        skipping = k > 0;
+        amiga_frame();
+        skipping = 0;
+        if (!amiga_loading()) break;
+    }
+}
+static int view[4];                           /* eigene Bildeinstellungen; im Netzwerkspiel gibt der Gastgeber das Breitbild vor */
+static void own_view(void) { if (rm_wide != view[1] || rm_scale != view[0]) rm_set(view[0], view[1], view[2], view[3]); }
 int window_main(const char *disk, int scale) {
     SDL_SetHint(SDL_HINT_APP_NAME, "amidecomp");
     if (SDL_Init(SDL_INIT_VIDEO)) { SDL_Log("%s", SDL_GetError()); return 1; }
@@ -92,21 +124,35 @@ int window_main(const char *disk, int scale) {
     SDL_Texture *t = 0;
     int tw = 0, th = 0, shown = 0, mouse_seen = 0;
     u64 start = SDL_GetTicks64(), n = 0;
+    int was = net_state, late = 0;
+    if (start_menu && set.start) { menu_start(); demo_begin(); }
     for (int run = 1; run;) {
         SDL_Event e;
         int todo = DO_NOTHING, step = 0;
 #define DO(what) do { \
         switch (what) { \
         case DO_CLOSE: menu_open = 0; input_release(); break; \
-        case DO_RESTART: menu_open = 0; input_release(); amiga_boot(); break; \
+        case DO_RESTART: \
+            menu_open = 0; input_release(); \
+            if (net_state == NET_PLAYING) net_start((NetRules){0}); else { if (net_state == NET_OFF) disks_fresh(0); amiga_boot(); } \
+            break; \
+        case DO_PLAY: input_release(); menu_open = starting = shown = 0; disks_order(menu_variant()); disks_fresh(0); amiga_boot(); if (dev) SDL_ClearQueuedAudio(dev); break; \
+        case DO_TITLE: input_release(); net_leave(); was = NET_OFF; own_view(); menu_start(); demo_begin(); if (dev) SDL_ClearQueuedAudio(dev); break; \
+        case DO_NET: disks_order(menu_variant()); net_start((NetRules){.mouse = set.mouse, .port1 = set.port1, .wide = rm_wide}); break; \
         case DO_QUIT: run = 0; break; \
         case DO_STEP: step = 1; break; \
         case DO_AUDIO: audio_open(); audio_tone(); break; \
         case DO_TONE: audio_tone(); break; \
         case DO_WINDOW: apply_window(w); break; \
         case DO_MENU: input_release(); menu_show(); if (dev) SDL_ClearQueuedAudio(dev); break; \
-        case DO_SAVE: menu_open = 0; state_action(1); input_release(); break; \
-        case DO_LOAD: menu_open = 0; input_release(); state_action(0); break; \
+        case DO_SAVE: case DO_LOAD: \
+            if (net_state == NET_PLAYING) { snprintf(toast, sizeof toast, "Speicherstände gehen im Netzwerkspiel nicht"); toast_left = 100; break; } \
+            if (starting) { \
+                disks_fresh(0); amiga_boot(); input_release(); \
+                if (state_action(0)) menu_open = starting = 0, shown = 1000; else { demo_begin(); menu_note(toast); toast_left = 0; } \
+                break; \
+            } \
+            menu_open = 0; input_release(); state_action((what) == DO_SAVE); break; \
         case DO_SOURCE: \
             input_release(); \
             set.source = set.source == SRC_ALL ? SRC_KEYBOARD : set.source == SRC_KEYBOARD ? SRC_RAW : SRC_ALL; \
@@ -119,21 +165,47 @@ int window_main(const char *disk, int scale) {
             else if (menu_open) { todo = menu_event(&e); DO(todo); }
             else if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F12) { if (!e.key.repeat) DO(DO_MENU); }
             else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) input_key(&e.key);
-            else if (e.type == SDL_MOUSEMOTION) { mouse_x += e.motion.xrel; mouse_y += e.motion.yrel; mouse_seen = 100; }
+            else if (e.type == SDL_MOUSEMOTION) { if (net_state == NET_PLAYING) net_mouse(e.motion.xrel, e.motion.yrel); else mouse_x += e.motion.xrel, mouse_y += e.motion.yrel; mouse_seen = 100; }
         }
         if (menu_open) { todo = menu_tick(); DO(todo); }
         else { todo = input_poll(); DO(todo); }
         if (mouse_seen) mouse_seen--;
         SDL_ShowCursor(menu_open || mouse_seen ? SDL_ENABLE : SDL_DISABLE);
-        if (!menu_open || step || !t) {       /* im Menue steht das Spiel still */
+        if (net_state != NET_PLAYING) view[0] = rm_scale, view[1] = rm_wide, view[2] = rm_sky, view[3] = rm_smooth;
+        net_poll();
+        if (net_state == NET_PLAYING && was != NET_PLAYING) {        /* es geht los */
+            net_search_end();
+            menu_open = starting = shown = 0;
+            input_release();
+            if (dev) SDL_ClearQueuedAudio(dev);
+            snprintf(toast, sizeof toast, "Netzwerkspiel: du bist Spieler %d von %d · F12: Menü", net_seat + 1, net_players());
+            toast_left = 250;
+        }
+        const char *news = net_message();
+        if (news) { snprintf(toast, sizeof toast, "%s", news); toast_left = 200; }
+        if (was == NET_PLAYING && net_state != NET_PLAYING) { input_release(); own_view(); menu_start(); demo_begin(); }
+        if (menu_open && news) { menu_note(news); toast_left = 0; }
+        was = net_state;
+        int moved = 0;
+        if (net_state == NET_PLAYING) {       /* laeuft auch bei offenem Menue weiter, sonst staenden alle */
+            if (menu_open) net_stick(0, 0);
+            late = net_behind() > net_delay() / 2 + 2 ? late + 1 : 0;
+            moved = net_advance();
+            if (late > 25 && moved) { static i16 skip[8192][2]; late = 0; audio_take(skip[0], 8192); net_advance(); }
+            if (crashed && !net_seat && ++crashed > 100) net_start((NetRules){0});
+        } else if (starting) { demo_frame(); moved = 1; }
+        else if (!menu_open || step || !t) {  /* im Menue steht das Spiel still */
             amiga_frame();
             /* Laden ohne Ton: vorspulen, solange es in dieses Bild passt */
             skipping = 1;
             for (u64 t0 = SDL_GetTicks64(); !step && amiga_loading() && SDL_GetTicks64() - t0 < 12;) { static i16 skip[8192][2]; audio_take(skip[0], 8192); amiga_frame(); }
             skipping = 0;
-            if (save_failed) { save_failed = 0; snprintf(toast, sizeof toast, "Speichern auf Diskette ging nicht: Ordner nicht beschreibbar"); toast_left = 200; }
             if (crashed && ++crashed > 100) amiga_boot();
-            audio_frame(menu_open);
+            moved = 1;
+        }
+        if (moved || !t) {
+            if (save_failed) { save_failed = 0; snprintf(toast, sizeof toast, "Speichern auf Diskette ging nicht: Ordner nicht beschreibbar"); toast_left = 200; }
+            audio_frame(menu_open && !starting && net_state != NET_PLAYING);
             int nw = rm_scale ? rm_w : FB_W, nh = rm_scale ? rm_h : FB_H;
             if (!t || nw != tw || nh != th) {
                 if (t) SDL_DestroyTexture(t);
@@ -149,6 +221,7 @@ int window_main(const char *disk, int scale) {
         SDL_RenderCopyF(r, t, 0, &dst);
         if (menu_open) menu_draw(r);
         else if (toast_left) { toast_left--; ui_banner(r, toast); }
+        else if (net_lag() > 700) ui_banner(r, "Warte auf die Mitspieler ...");
         else if (profile_hint()) ui_banner(r, profile_hint());
         else if (amiga_dark() && shown > 150) ui_banner(r, "Lädt ...");
         else if (shown < 500 && *game.info) ui_banner(r, game.info);
@@ -157,6 +230,7 @@ int window_main(const char *disk, int scale) {
         i64 wait = (i64)(start + ++n * 20) - (i64)SDL_GetTicks64();
         if (wait > 0) SDL_Delay(wait); else if (wait < -200) start = SDL_GetTicks64(), n = 0;
     }
+    net_leave();
     if (dev) SDL_CloseAudioDevice(dev);
     SDL_Quit();
     return 0;

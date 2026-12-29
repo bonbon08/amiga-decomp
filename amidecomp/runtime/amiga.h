@@ -38,6 +38,8 @@ int disk_current(void);                      /* Nummer der Diskette in DF0 */
 const char *disk_name(int k);
 void disk_swap(int k);                       /* Diskette k nach DF0 */
 void amiga_boot(void);
+extern const unsigned long long build_id;    /* gleich nur bei gleicher Laufzeit und gleicher Uebersetzung */
+int amiga_tick(int most);                    /* ein Bild; beim stummen Laden bis zu `most` weitere */
 void amiga_frame(void);          /* rechnet genau ein Halbbild */
 extern int fire_rate;                        /* Dauerfeuer von der Befehlszeile, Schuesse je Sekunde */
 u8 fire_pulse(u8 stick, int rate);           /* gehaltenes Feuer (Bit 4) in Einzelschuesse zerlegen, einmal je Bild */

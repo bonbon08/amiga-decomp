@@ -37,6 +37,7 @@ int profile_line(const char *line) {
     else if (!strncmp(line, "disk ", 5)) ;                       /* Kennung: wertet nur der Bauvorgang aus */
     else if (!strncmp(line, "nodisks", 7)) game.auto_disk = 2;
     else if (!strncmp(line, "blankdisk", 9)) game.blank = 1;
+    else if (game.n_variants < 4 && sscanf(line, "variant %7[1-9] %n", game.variant[game.n_variants].order, &used) == 1 && used) copy(game.variant[game.n_variants++].name, sizeof game.variant->name, line + used);
     else if (!strncmp(line, "savedisk ", 9)) copy(game.save_disk, sizeof game.save_disk, line + 9);
     else if (n_rules < RULES && !strncmp(line, "type ", 5)) {        /* Antwort auf die erste Frage im Textfenster */
         rule[n_rules].kind = R_TYPE;
@@ -71,6 +72,11 @@ add:
     rule[n_rules].n = hex_bytes(hex, rule[n_rules].bytes, 32);
     if (rule[n_rules].n && lo < hi && hi <= RAM_SIZE) n_rules++; else memset(&rule[n_rules], 0, sizeof *rule);
     return 1;
+}
+u64 profile_hash = 1469598103934665603ull;
+void profile_counters(int v[PROFILE_COUNTERS], int set) {
+    for (int i = 0; i < RULES; i++) { if (set) rule[i].count = v[i * 2], rule[i].hold = v[i * 2 + 1]; else v[i * 2] = rule[i].count, v[i * 2 + 1] = rule[i].hold; }
+    if (set) { auto_joy[0] = v[64]; auto_joy[1] = v[65]; hint_rule = -1; hint_left = 0; } else v[64] = auto_joy[0], v[65] = auto_joy[1];
 }
 void profile_reset(void) { for (int i = 0; i < n_rules; i++) rule[i].count = rule[i].hold = 0; }
 void profile_frame(void) {

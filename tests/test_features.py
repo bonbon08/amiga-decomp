@@ -68,7 +68,7 @@ def test_autofire_and_old_settings(tmp_path):
 #include "ui.h"
 #include "state.h"
 #include "profile.h"
-u8 joy[4], mouse_x, mouse_y, mouse2_x, mouse2_y, mouse2_on; Game game = {.input = -1, .port1 = -1, .players = -1, .mouse = -1}; u64 disk_hash(void) { return 7; } void key_event(int c, int d) {}
+u8 joy[4], mouse_x, mouse_y, mouse2_x, mouse2_y, mouse2_on; Game game = {.input = -1, .port1 = -1, .players = -1, .mouse = -1}; u64 disk_hash(void) { return 7; } void key_event(int c, int d) {} int net_state; void net_key(int c, int d) {} void net_stick(u8 s, u8 b) {}
 int main(void) {
     int shots = 0, last = 0;
     assert(fire_pulse(16 | 8, 5) == (16 | 8));                 /* erster Schuss sofort, Richtung bleibt */
@@ -141,7 +141,7 @@ STUBS = '''#include <assert.h>
 #include "profile.h"
 u8 joy[4], mouse_x, mouse_y, mouse2_x, mouse2_y, mouse2_on; Game game = {.input = -1, .port1 = -1, .players = -1, .mouse = -1};
 static u64 id = 7; u64 disk_hash(void) { return id; }
-static u8 sent[128]; void key_event(int c, int d) { sent[c] = d; }
+static u8 sent[128]; void key_event(int c, int d) { sent[c] = d; } int net_state; void net_key(int c, int d) {} void net_stick(u8 s, u8 b) {}
 static void type(int scancode, int sym, int down) { SDL_KeyboardEvent e = {.type = down ? SDL_KEYDOWN : SDL_KEYUP, .keysym = {.scancode = scancode, .sym = sym}}; input_key(&e); }
 '''
 

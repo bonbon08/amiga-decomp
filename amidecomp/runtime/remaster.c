@@ -186,6 +186,7 @@ int rm_profile(const char *path) {
     if (!f) return 0;
     while (fgets(line, sizeof line, f)) {
         u32 a = 0, b = 0;
+        profile_hash = fnv(line, strlen(line), profile_hash);
         if (profile_line(line)) {
         } else if (sscanf(line, "match %x %95s", &a, hex) == 2) {
             prof.match = a;

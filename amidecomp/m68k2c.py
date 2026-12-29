@@ -180,6 +180,7 @@ class Literal(Base):
         self.addr, self.pos = addr, addr + 2
         self.word, self.variable, self.target = word, variable, target
         self.volatile: list[int] = []
+        self.aga = False      # 68020: skalierte und lange Indexformen
 
     def rx(self): return str(self.op >> 9 & 7)
     def ry(self): return str(self.op & 7)
@@ -222,10 +223,18 @@ class Literal(Base):
 
     def index(self, b):
         v, var = self._w()
+        if self.aga and (var or v & 0x100):
+            if var:
+                raise Illegal                    # Laenge des Befehls unbekannt
+            self.add(f"c->pc = {self.pos:#x};")  # IDX liest Abstaende von dort, sie gehoeren zu den geprueften Bytes
+            self.pos += index_words(v) * 2
+            return f"IDX(c, {b}, {v:#x})"
         if var:
             return f"IDX(c, {b}, R16({self.pos - 2:#x}))"
         r = f"c->{'da'[v >> 15]}[{v >> 12 & 7}]"
         d = (v & 0xFF ^ 0x80) - 0x80
+        if self.aga and v >> 9 & 3:
+            return f"{b} + ((u32){'' if v & 0x800 else '(i32)(i16)'}{r} << {v >> 9 & 3})" + (f" {'-' if d < 0 else '+'} {abs(d):#x}" if d else "")
         return f"{b} + {r if v & 0x800 else '(i16)' + r}" + (f" {'-' if d < 0 else '+'} {abs(d):#x}" if d else "")
 
     def pcdisp(self):
@@ -270,6 +279,45 @@ class Literal(Base):
 
     def here(self) -> str:
         return hex(self.addr)
+
+
+def index_words(ext: int) -> int:
+    """Worte hinter einem langen Erweiterungswort des 68020"""
+    size = (0, 0, 1, 2)
+    return size[ext >> 4 & 3] + (size[ext & 3] if ext & 7 else 0)
+
+
+def length020(op: int, word, addr: int) -> int | None:
+    """Laenge der Befehle, die nur der 68020 kennt (cpu020.c); None: keiner davon"""
+    mode, reg = op >> 3 & 7, op & 7
+
+    def ea(at: int, size: int) -> int:
+        if mode == 5 or (mode == 7 and reg in (0, 2)):
+            return 2
+        if mode == 6 or (mode == 7 and reg == 3):
+            e = word(at)
+            return 2 + (index_words(e) * 2 if e & 0x100 else 0)
+        return 4 if mode == 7 and (reg == 1 or size == 4) else 2 if mode == 7 else 0
+
+    if op & 0xF8C0 == 0xE8C0:
+        return None if mode in (1, 3, 4) or (mode == 7 and reg > 3) else 4 + ea(addr + 4, 4)
+    if op & 0xFF80 == 0x4C00:
+        return None if mode == 1 or (mode == 7 and reg > 4) else 4 + ea(addr + 4, 4)
+    if op & 0xFFF8 == 0x49C0:
+        return 2
+    if op & 0xFFF8 == 0x4808:
+        return 6
+    if op in (0x4E74, 0x4E7A, 0x4E7B):
+        return 4
+    s = op >> 6 & 3
+    if s < 3 and op & 0xFF00 in (0x4A00, 0x0C00) and not (mode == 1 and s == 0) and not (mode == 7 and reg > 4):
+        if op < 0x4000:
+            if mode == 1 or (mode == 7 and reg == 4):
+                return None
+            im = 4 if s == 2 else 2
+            return 2 + im + ea(addr + 2 + im, 1 << s)
+        return 2 + ea(addr + 2, 1 << s)
+    return None
 
 
 def _valid(mode: int, reg: int, allow: str) -> None:

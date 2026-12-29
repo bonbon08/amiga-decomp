@@ -1,0 +1,202 @@
+5740 start
+8600 end
+1500 joy0 16
+1510 joy0 0
+2500 joy0 16
+2510 joy0 0
+3500 joy0 16
+3510 joy0 0
+4500 joy0 16
+4510 joy0 0
+5020 mouse 3 6
+5022 mouse 3 6
+5024 mouse 3 6
+5026 mouse 3 6
+5028 mouse 3 6
+5030 mouse 3 6
+5032 mouse 3 6
+5034 mouse 3 6
+5080 joy0 16
+5092 joy0 0
+5600 joy0 16
+5612 joy0 0
+6200 joy0 16
+6212 joy0 0
+6800 joy0 16
+6812 joy0 0
+7400 joy0 16
+7412 joy0 0
+7600 mouse 9 12
+7601 mouse 9 12
+7602 mouse 9 12
+7603 mouse 9 12
+7608 joy0 16
+7614 joy0 0
+7631 mouse 26 8
+7632 mouse 26 8
+7633 mouse 26 8
+7634 mouse 26 8
+7639 joy0 16
+7645 joy0 0
+7655 mouse 19 -1
+7656 mouse 19 -1
+7657 mouse 19 -1
+7658 mouse 19 -1
+7663 joy0 16
+7669 joy0 0
+7705 mouse -24 14
+7706 mouse -24 14
+7707 mouse -24 14
+7708 mouse -24 14
+7713 joy0 16
+7719 joy0 0
+7754 mouse -6 11
+7755 mouse -6 11
+7756 mouse -6 11
+7757 mouse -6 11
+7762 joy0 16
+7768 joy0 0
+7774 mouse 10 -13
+7775 mouse 10 -13
+7776 mouse 10 -13
+7777 mouse 10 -13
+7782 joy0 16
+7788 joy0 0
+7808 mouse -9 -5
+7809 mouse -9 -5
+7810 mouse -9 -5
+7811 mouse -9 -5
+7816 joy0 16
+7822 joy0 0
+7854 mouse -16 0
+7855 mouse -16 0
+7856 mouse -16 0
+7857 mouse -16 0
+7862 joy0 16
+7868 joy0 0
+7877 mouse 10 -4
+7878 mouse 10 -4
+7879 mouse 10 -4
+7880 mouse 10 -4
+7885 joy0 16
+7891 joy0 0
+7901 mouse -9 -8
+7902 mouse -9 -8
+7903 mouse -9 -8
+7904 mouse -9 -8
+7909 joy0 16
+7915 joy0 0
+7944 mouse -27 -10
+7945 mouse -27 -10
+7946 mouse -27 -10
+7947 mouse -27 -10
+7952 joy0 16
+7958 joy0 0
+7986 mouse -2 2
+7987 mouse -2 2
+7988 mouse -2 2
+7989 mouse -2 2
+7994 joy0 16
+8000 joy0 0
+8034 mouse -21 -1
+8035 mouse -21 -1
+8036 mouse -21 -1
+8037 mouse -21 -1
+8042 joy0 16
+8048 joy0 0
+8081 mouse -21 -7
+8082 mouse -21 -7
+8083 mouse -21 -7
+8084 mouse -21 -7
+8089 joy0 16
+8095 joy0 0
+8114 mouse -4 -8
+8115 mouse -4 -8
+8116 mouse -4 -8
+8117 mouse -4 -8
+8122 joy0 16
+8128 joy0 0
+8138 mouse -29 -7
+8139 mouse -29 -7
+8140 mouse -29 -7
+8141 mouse -29 -7
+8146 joy0 16
+8152 joy0 0
+8176 mouse 23 -6
+8177 mouse 23 -6
+8178 mouse 23 -6
+8179 mouse 23 -6
+8184 joy0 16
+8190 joy0 0
+8206 mouse 21 -10
+8207 mouse 21 -10
+8208 mouse 21 -10
+8209 mouse 21 -10
+8214 joy0 16
+8220 joy0 0
+8234 mouse 1 -12
+8235 mouse 1 -12
+8236 mouse 1 -12
+8237 mouse 1 -12
+8242 joy0 16
+8248 joy0 0
+8264 mouse -1 13
+8265 mouse -1 13
+8266 mouse -1 13
+8267 mouse -1 13
+8272 joy0 16
+8278 joy0 0
+8299 mouse -23 -11
+8300 mouse -23 -11
+8301 mouse -23 -11
+8302 mouse -23 -11
+8307 joy0 16
+8313 joy0 0
+8335 mouse -27 5
+8336 mouse -27 5
+8337 mouse -27 5
+8338 mouse -27 5
+8343 joy0 16
+8349 joy0 0
+8383 mouse 20 6
+8384 mouse 20 6
+8385 mouse 20 6
+8386 mouse 20 6
+8391 joy0 16
+8397 joy0 0
+8432 mouse -17 2
+8433 mouse -17 2
+8434 mouse -17 2
+8435 mouse -17 2
+8440 joy0 16
+8446 joy0 0
+8467 mouse 23 -6
+8468 mouse 23 -6
+8469 mouse 23 -6
+8470 mouse 23 -6
+8475 joy0 16
+8481 joy0 0
+8490 mouse -14 9
+8491 mouse -14 9
+8492 mouse -14 9
+8493 mouse -14 9
+8498 joy0 16
+8504 joy0 0
+8516 mouse -7 -2
+8517 mouse -7 -2
+8518 mouse -7 -2
+8519 mouse -7 -2
+8524 joy0 16
+8530 joy0 0
+8544 mouse -15 14
+8545 mouse -15 14
+8546 mouse -15 14
+8547 mouse -15 14
+8552 joy0 16
+8558 joy0 0
+8571 mouse -24 -3
+8572 mouse -24 -3
+8573 mouse -24 -3
+8574 mouse -24 -3
+8579 joy0 16
+8585 joy0 0

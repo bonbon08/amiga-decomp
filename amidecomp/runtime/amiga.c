@@ -1365,6 +1365,14 @@ void amiga_frame(void) {
 /* Das Spiel laedt gerade, ohne dass Ton laeuft: das Fenster darf vorspulen. Ebenso, wenn es bei schwarzem Bild still rechnet (Entpacken) */
 int amiga_loading(void) { return (loading && !(REG(DMACON) & 15)) || amiga_dark(); }
 int amiga_dark(void) { return dark > 25; }
+int amiga_tick(int most) {
+    int n = 1;
+    amiga_frame();
+    skipping = 1;
+    for (; n <= most && amiga_loading(); n++) { static i16 skip[8192][2]; audio_take(skip[0], 8192); amiga_frame(); }
+    skipping = 0;
+    return n;
+}
 void amiga_boot(void) {
     profile_reset();
     memset(&cpu, 0, sizeof cpu);

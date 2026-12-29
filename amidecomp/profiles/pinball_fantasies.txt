@@ -3,7 +3,9 @@ name Pinball Fantasies
 disk 0cce017258ca96a3
 input keys
 nodisks
-info F1 bis F4: Tisch. Umschalttasten: Flipper. Pfeil runter: Feder spannen. Leertaste: anstoßen. Reihum bis 8 Spieler (F1 bis F8).
+variant 123 Party Land, Speed Devils
+variant 132 Billion Dollar, Stones
+info F1/F2: Tisch (die anderen beiden: Auswahl im Startmenü). Umschalttasten: Flipper. Pfeil runter: Feder spannen. Leertaste: anstoßen. Reihum bis 8 Spieler (F1 bis F8).
 nowide Der Tisch ist genau 320 Pixel breit; gerollt wird nur nach oben und unten.
 press 4004e 40058 0839000600bfe001 maus 250
 hint 4004e 40058 0839000600bfe001 Vorspann: geht gleich von selbst weiter (oder linke Maustaste)

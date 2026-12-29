@@ -6,10 +6,11 @@
 #include "state.h"
 #include "profile.h"
 #include "dos.h"
+#include "net.h"
 
-int menu_open, audio_ok;
+int menu_open, audio_ok, starting;
 static SDL_Texture *font;
-enum { PAGE_MAIN, PAGE_KEYS, PAGE_PAD, PAGE_KEYS2, PAGE_WHO };
+enum { PAGE_MAIN, PAGE_KEYS, PAGE_PAD, PAGE_KEYS2, PAGE_WHO, PAGE_START, PAGE_NET, PAGE_LOBBY };
 static int page, sel, slot, capture, nav_old, wait_release;
 static u32 nav_next, capture_end;
 static float row_y[48], row_h, box_x, box_w, slot_x[2];
@@ -60,20 +61,50 @@ void ui_banner(SDL_Renderer *r, const char *s) {
 
 /* -- Inhalt ------------------------------------------------------------ */
 enum { M_RESUME, M_H1, M_FULL, M_ASPECT, M_INTEGER, M_WIDE, M_HD, M_SMOOTH, M_SKY, M_H2, M_VOLUME, M_AUDIO, M_TONE,
-       M_H3, M_SOURCE, M_MOUSE, M_PLAYERS, M_WHO, M_KEYS, M_KEYS2, M_PAD, M_PORT, M_AUTO, M_H4, M_DISK, M_SLOT, M_SAVE, M_LOAD, M_RESTART, M_QUIT, M_N };
+       M_H3, M_SOURCE, M_MOUSE, M_PLAYERS, M_WHO, M_KEYS, M_KEYS2, M_PAD, M_PORT, M_AUTO, M_H4, M_DISK, M_SLOT, M_SAVE, M_LOAD, M_RESTART, M_START, M_TITLE, M_QUIT, M_N };
+enum { S_PLAY, S_VARIANT, S_LOAD, S_NET, S_SETUP, S_QUIT, S_N };
+#define GAMES 4
+enum { N_HOST, N_JOIN, N_GAME, N_BACK = N_GAME + GAMES, N_N };
+enum { L_ADDRESS, L_PLAYERS, L_START, L_LEAVE, L_N };
+static NetGame games[GAMES];
+static int n_games, typing, variant;
+const char *menu_variant(void) { return game.n_variants ? game.variant[variant].order : 0; }
 static const char *label[M_N] = {"Weiterspielen", "Bild", "Vollbild", "Seitenverhältnis", "Nur ganze Vielfache", "Breitbild (mehr Level)", "Auflösung",
     "Kanten glätten", "Himmel glätten", "Ton", "Lautstärke", "Ausgabegerät", "Testton abspielen", "Steuerung", "Eingabe", "Richtungen steuern", "Spieler gleichzeitig", "Geräte verteilen",
-    "Tastatur belegen", "Zweite Tastaturbelegung", "Controller belegen", "Joystick-Anschluss", "Dauerfeuer", "Spiel", "Diskette in DF0", "Speicherplatz", "Stand speichern", "Stand laden", "Neu starten", "Beenden"};
-static int header(int i) { return page == PAGE_MAIN && (i == M_H1 || i == M_H2 || i == M_H3 || i == M_H4); }
+    "Tastatur belegen", "Zweite Tastaturbelegung", "Controller belegen", "Joystick-Anschluss", "Dauerfeuer", "Spiel", "Diskette in DF0", "Speicherplatz", "Stand speichern", "Stand laden", "Neu starten", "Startmenü beim Start", "Zum Startmenü", "Beenden"};
+static int playing(void) { return net_state == NET_PLAYING; }
+static int wide_page(void) { return page < PAGE_START; }
+static int header(int i) { return page == PAGE_LOBBY ? i < L_START : page == PAGE_MAIN && (i == M_H1 || i == M_H2 || i == M_H3 || i == M_H4); }
 /* Die Diskettenzeile braucht nur, wer selbst wechseln muss */
-static int hidden(int i) { return page == PAGE_MAIN && i == M_DISK && (disk_count() < 2 || game.auto_disk || dos_on); }
+static int hidden(int i) {
+    if (page == PAGE_START) return i == S_VARIANT && game.n_variants < 2;
+    if (page == PAGE_NET) return i >= N_GAME + n_games && i < N_BACK;
+    if (page == PAGE_LOBBY) return i == L_START && net_state != NET_HOSTING;
+    if (page != PAGE_MAIN) return 0;
+    if (starting) return i == M_H4 || (i >= M_DISK && i != M_START);
+    if (playing() && (i == M_DISK || i == M_SLOT || i == M_SAVE || i == M_LOAD || i == M_MOUSE || i == M_PORT || i == M_PLAYERS || i == M_WHO || i == M_WIDE || (i == M_RESTART && net_seat))) return 1;
+    return i == M_DISK && (disk_count() < 2 || game.auto_disk || dos_on);
+}
 static int actions(void) { return page == PAGE_KEYS2 ? A_STICK : page == PAGE_WHO ? DEVICES : A_N; }      /* Zeilen vor "Standard" und "Zurueck" */
-static int rows(void) { return page == PAGE_MAIN ? M_N : actions() + 2; }
+static int rows(void) { return page == PAGE_START ? S_N : page == PAGE_NET ? N_N : page == PAGE_LOBBY ? L_N : page == PAGE_MAIN ? M_N : actions() + 2; }
 static void value(int i, char *o, int n) {
     static const char *aspect[] = {"Original", "4:3", "16:10", "16:9", "21:9", "Fenster füllen"};
     const char *yes = "An", *no = "Aus";
     *o = 0;
+    if (page == PAGE_START) { if (i == S_LOAD) state_label(set.slot, o, n); if (i == S_VARIANT) snprintf(o, n, "%s", game.variant[variant].name); return; }
+    if (page == PAGE_NET) {
+        if (i == N_JOIN) { if (typing) snprintf(o, n, "%s_", set.address); else snprintf(o, n, "%s", *set.address ? set.address : "Adresse eingeben"); }
+        else if (i >= N_GAME && i < N_BACK) { NetGame *g = &games[i - N_GAME]; if (g->fits) snprintf(o, n, "%s, %d Spieler", g->address, g->players); else snprintf(o, n, "%s (andere Fassung)", g->address); }
+        return;
+    }
+    if (page == PAGE_LOBBY) {
+        if (i == L_ADDRESS && net_state == NET_HOSTING) net_addresses(o, n);
+        else if (i == L_ADDRESS) snprintf(o, n, "%s", set.address);
+        else if (i == L_PLAYERS) { if (net_state == NET_JOINING) snprintf(o, n, "verbinde ..."); else snprintf(o, n, "%d von %d", net_players(), NET_MAX); }
+        return;
+    }
     switch (i) {
+    case M_START: snprintf(o, n, "%s", set.start ? yes : no); break;
     case M_FULL: snprintf(o, n, "%s", set.fullscreen ? yes : no); break;
     case M_ASPECT: snprintf(o, n, "%s", aspect[set.aspect]); break;
     case M_INTEGER: snprintf(o, n, "%s", set.integer ? yes : no); break;
@@ -120,8 +151,11 @@ static void step_audio(int d) {
     snprintf(set.audio, sizeof set.audio, "%s", cur ? SDL_GetAudioDeviceName(cur - 1, 0) : "");
 }
 static int change(int i, int d) {
+    if (page == PAGE_START) { if (i == S_LOAD) set.slot = (set.slot - 1 + d + SLOTS) % SLOTS + 1; if (i == S_VARIANT) variant = (variant + d + game.n_variants) % game.n_variants; return DO_NOTHING; }
+    if (page != PAGE_MAIN) return DO_NOTHING;
     int wide = rm_wide, sky = rm_sky, smooth = rm_smooth, scale = rm_scale;
     switch (i) {
+    case M_START: set.start ^= 1; return DO_NOTHING;
     case M_FULL: set.fullscreen ^= 1; return DO_WINDOW;
     case M_ASPECT: set.aspect = (set.aspect + d + ASPECT_N) % ASPECT_N; return DO_NOTHING;
     case M_INTEGER: set.integer ^= 1; return DO_NOTHING;
@@ -165,10 +199,24 @@ static int change(int i, int d) {
     set.wide = rm_wide; set.sky = rm_sky; set.smooth = rm_smooth; set.scale = rm_scale;
     return DO_STEP;
 }
-static void open_page(int p) { page = p; sel = 0; slot = 0; capture = 0; }
+static void open_page(int p) {
+    page = p; sel = 0; slot = 0; capture = 0; typing = 0;
+    while (header(sel) || hidden(sel)) sel++;
+}
+void menu_note(const char *s) { snprintf(note, sizeof note, "%s", s); }
+void menu_start(void) { menu_open = starting = 1; open_page(PAGE_START); *note = 0; nav_old = ~0; wait_release = 0; SDL_GetGlobalMouseState(&gx, &gy); }
+static void join(const char *address) {
+    if (address != set.address) snprintf(set.address, sizeof set.address, "%s", address);
+    settings_save();
+    if (net_join(set.address)) open_page(PAGE_LOBBY);
+}
 void menu_show(void) { menu_open = 1; open_page(PAGE_MAIN); *note = 0; nav_old = ~0; wait_release = 0; SDL_GetGlobalMouseState(&gx, &gy); }
 static int back(void) {
     settings_save();
+    if (page == PAGE_START) return DO_NOTHING;
+    if (page == PAGE_NET) { net_search_end(); open_page(PAGE_START); sel = S_NET; return DO_NOTHING; }
+    if (page == PAGE_LOBBY) { net_leave(); open_page(PAGE_NET); return DO_NOTHING; }
+    if (page == PAGE_MAIN && starting) { open_page(PAGE_START); sel = S_SETUP; return DO_NOTHING; }
     if (page == PAGE_MAIN) return DO_CLOSE;
     int p = page;
     open_page(PAGE_MAIN);
@@ -180,6 +228,28 @@ static void step_who(int dev, int d) { set.who[dev] = (set.who[dev] + d + WHO_OF
 /* belegte Taste oder Knopf in Zeile i, Spalte s */
 static Bind *bind_at(int i, int s) { return page == PAGE_KEYS2 ? s ? 0 : &set.key2[i] : table() ? &table()[i][s] : 0; }
 static int enter(void) {
+    if (page == PAGE_START) switch (sel) {
+    case S_PLAY: settings_save(); return DO_PLAY;
+    case S_VARIANT: return change(sel, 1);
+    case S_LOAD: settings_save(); return DO_LOAD;
+    case S_NET: n_games = 0; open_page(PAGE_NET); return DO_NOTHING;
+    case S_SETUP: open_page(PAGE_MAIN); return DO_NOTHING;
+    default: settings_save(); return DO_QUIT;
+    }
+    if (page == PAGE_NET) {
+        if (sel == N_HOST) { net_search_end(); if (net_host()) open_page(PAGE_LOBBY); }
+        else if (sel == N_JOIN) { typing = 1; SDL_StartTextInput(); }
+        else if (sel == N_BACK) return back();
+        else if (games[sel - N_GAME].fits) join(games[sel - N_GAME].address);
+        else menu_note("Alle Mitspieler brauchen dieselbe Programmdatei.");
+        return DO_NOTHING;
+    }
+    if (page == PAGE_LOBBY) {
+        if (sel == L_LEAVE) return back();
+        if (net_players() < 2) { menu_note("Noch ist niemand beigetreten."); return DO_NOTHING; }
+        settings_save();
+        return DO_NET;
+    }
     if (page != PAGE_MAIN) {
         if (sel == actions()) {
             if (page == PAGE_WHO) memset(set.who, 0, sizeof set.who);
@@ -201,6 +271,7 @@ static int enter(void) {
     case M_SAVE: settings_save(); return DO_SAVE;
     case M_LOAD: settings_save(); return DO_LOAD;
     case M_RESTART: settings_save(); return DO_RESTART;
+    case M_TITLE: settings_save(); return DO_TITLE;
     case M_QUIT: settings_save(); return DO_QUIT;
     }
     return change(sel, 1);
@@ -208,7 +279,7 @@ static int enter(void) {
 static int nav(int v) {
     *note = 0;
     if (v & 3) { int d = v & 1 ? -1 : 1, n = rows(); do sel = (sel + d + n) % n; while (header(sel) || hidden(sel)); }
-    if (v & 12) { if (page == PAGE_MAIN) return change(sel, v & 4 ? -1 : 1); if (page == PAGE_WHO) { if (sel < DEVICES) step_who(sel, v & 4 ? -1 : 1); } else if (page != PAGE_KEYS2) slot ^= 1; }
+    if (v & 12) { if (page == PAGE_MAIN || page >= PAGE_START) return change(sel, v & 4 ? -1 : 1); if (page == PAGE_WHO) { if (sel < DEVICES) step_who(sel, v & 4 ? -1 : 1); } else if (page != PAGE_KEYS2) slot ^= 1; }
     if (v & 16) return enter();
     if (v & 32) return back();
     return DO_NOTHING;
@@ -219,6 +290,17 @@ static int hit(int x, int y) {
     return -1;
 }
 int menu_event(const SDL_Event *e) {
+    if (typing) {
+        size_t n = strlen(set.address);
+        if (e->type == SDL_TEXTINPUT) for (const char *c = e->text.text; *c; c++) { if (n + 1 < sizeof set.address && (*c == '.' || *c == ':' || *c == '-' || *c == '[' || *c == ']' || (*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z'))) set.address[n++] = *c, set.address[n] = 0; }
+        if (e->type == SDL_KEYDOWN) switch (e->key.keysym.scancode) {
+        case SDL_SCANCODE_BACKSPACE: if (n) set.address[n - 1] = 0; break;
+        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: typing = 0; SDL_StopTextInput(); if (n) join(set.address); break;
+        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_F12: typing = 0; SDL_StopTextInput(); break;
+        default: break;
+        }
+        return DO_NOTHING;
+    }
     if (e->type == SDL_KEYDOWN) {
         SDL_Scancode s = e->key.keysym.scancode;
         if (capture) {
@@ -240,8 +322,8 @@ int menu_event(const SDL_Event *e) {
         case SDL_SCANCODE_RIGHT: return nav(8);
         case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: return e->key.repeat ? DO_NOTHING : nav(16);
         case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: return e->key.repeat ? DO_NOTHING : nav(32);
-        case SDL_SCANCODE_DELETE: if (page != PAGE_MAIN && page != PAGE_WHO && sel < actions() && bind_at(sel, slot)) *bind_at(sel, slot) = (Bind){0}; return DO_NOTHING;
-        case SDL_SCANCODE_F12: settings_save(); return DO_CLOSE;
+        case SDL_SCANCODE_DELETE: if (page != PAGE_MAIN && page < PAGE_WHO && sel < actions() && bind_at(sel, slot)) *bind_at(sel, slot) = (Bind){0}; return DO_NOTHING;
+        case SDL_SCANCODE_F12: if (starting) return nav(32); settings_save(); return DO_CLOSE;
         default: return DO_NOTHING;
         }
     }
@@ -262,6 +344,9 @@ int menu_event(const SDL_Event *e) {
 /* einmal je Bild: Controller im Menue und beim Belegen */
 int menu_tick(void) {
     Pad *p = pad_current();
+    if (page == PAGE_NET) { n_games = net_search(games, GAMES); if (hidden(sel)) sel = N_BACK; }
+    if (page == PAGE_LOBBY && net_state == NET_OFF) { open_page(PAGE_NET); }
+    if (page == PAGE_LOBBY && hidden(sel)) sel = L_LEAVE;
     if (page == PAGE_PAD && !p) { open_page(PAGE_MAIN); snprintf(note, sizeof note, "Controller wurde getrennt."); }
     if (capture) {
         Bind b;
@@ -280,7 +365,7 @@ int menu_tick(void) {
     if (fresh & 15) nav_next = t + 400;
     else if (v & 15 && t > nav_next) fresh |= v & 15, nav_next = t + 120;
     nav_old = v;
-    if (fresh & 64) { settings_save(); return DO_CLOSE; }
+    if (fresh & 64) { if (starting) return nav(32); settings_save(); return DO_CLOSE; }
     return fresh ? nav(fresh) : DO_NOTHING;
 }
 static void clip(char *s, int cols) {        /* auf Spalten kuerzen, ohne Umlaute zu zerschneiden */
@@ -296,13 +381,15 @@ void menu_draw(SDL_Renderer *r) {
     if (k > w / (64.0f * FONT_W)) k = w / (64.0f * FONT_W);
     if (k > h / 24.0f / FONT_H) k = h / 24.0f / FONT_H;
     float cw = FONT_W * k;
-    row_h = FONT_H * 1.12f * k; box_w = 60 * cw; box_x = (w - box_w) / 2;
+    int small = !wide_page();
+    row_h = FONT_H * 1.12f * k; box_w = (small ? 46 : 60) * cw; box_x = small ? w * 0.05f : (w - box_w) / 2;
     float bh = (n + 4.4f) * row_h, y = (h - bh) / 2, x = box_x + 2 * cw;
-    fill(r, 0, 0, w, h, 0x90000000);
-    fill(r, box_x, y, box_w, bh, 0xF0141A28);
+    if (small) y = h - bh - h * 0.08f;       /* unten links, damit man das Spiel dahinter sieht */
+    else if (!starting) fill(r, 0, 0, w, h, 0x90000000);
+    fill(r, box_x, y, box_w, bh, small ? 0xD0141A28 : 0xF0141A28);
     fill(r, box_x, y, box_w, row_h * 0.12f, 0xFFE0A030);
     y += row_h * 0.6f;
-    ui_text(r, x, y, k, 0xE0A030, page == PAGE_MAIN ? "Einstellungen" : page == PAGE_KEYS ? "Tastatur belegen" : page == PAGE_KEYS2 ? "Zweite Tastaturbelegung" : page == PAGE_WHO ? "Geräte verteilen" : "Controller belegen");
+    ui_text(r, x, y, k, 0xE0A030, page == PAGE_START ? (*game.name ? game.name : "Startmenü") : page == PAGE_NET ? "Mehrspieler im Netzwerk" : page == PAGE_LOBBY ? (net_state == NET_HOSTING ? "Eigenes Netzwerkspiel" : "Warte auf den Gastgeber") : page == PAGE_MAIN ? "Einstellungen" : page == PAGE_KEYS ? "Tastatur belegen" : page == PAGE_KEYS2 ? "Zweite Tastaturbelegung" : page == PAGE_WHO ? "Geräte verteilen" : "Controller belegen");
     if (page == PAGE_PAD && pad_current()) { snprintf(v, sizeof v, "%s", pad_current()->name); clip(v, 34); ui_text(r, box_x + box_w - (ui_columns(v) + 2) * cw, y, k, 0x8090A8, v); }
     y += row_h * 1.4f;
     slot_x[0] = box_x + 23 * cw; slot_x[1] = box_x + 41 * cw;
@@ -310,12 +397,26 @@ void menu_draw(SDL_Renderer *r) {
     for (int i = 0; i < n; i++, y += row_h) {
         row_y[i] = y;
         if (hidden(i)) { y -= row_h; continue; }
+        if (small) {
+            static const char *start_label[S_N] = {"Spielen", "Auswahl", "Stand laden", "Mehrspieler im Netzwerk", "Einstellungen", "Beenden"};
+            static const char *net_label[N_N] = {"Spiel eröffnen", "Beitreten", "Gefunden", "Gefunden", "Gefunden", "Gefunden", "Zurück"};
+            static const char *lobby_label[L_N] = {"Adresse", "Spieler", "Los geht's", "Abbrechen"};
+            if (i == sel) fill(r, box_x + cw, y, box_w - 2 * cw, row_h, 0xFF2C4A78);
+            ui_text(r, x, y, k, header(i) ? 0x6FA8DC : i == sel ? 0xFFFFFF : 0xC8D0DC, page == PAGE_START ? start_label[i] : page == PAGE_NET ? net_label[i] : lobby_label[i]);
+            value(i, v, sizeof v);
+            clip(v, 30);
+            int arrows = page == PAGE_START && (i == S_LOAD || i == S_VARIANT) && i == sel;
+            if (arrows) ui_text(r, box_x + 14 * cw, y, k, 0xE0A030, "‹");
+            ui_text(r, box_x + 15.5f * cw, y, k, 0xC8D0DC, v);
+            if (arrows) ui_text(r, box_x + (16.5f + ui_columns(v)) * cw, y, k, 0xE0A030, "›");
+            continue;
+        }
         if (header(i)) { ui_text(r, x, y, k, 0x6FA8DC, label[i]); continue; }
         int on = i == sel;
         if (on) fill(r, box_x + cw, y, box_w - 2 * cw, row_h, 0xFF2C4A78);
         u32 c = on ? 0xFFFFFF : 0xC8D0DC;
         if (page == PAGE_MAIN) {
-            ui_text(r, x + (i == M_RESUME ? 0 : 2 * cw), y, k, c, label[i]);
+            ui_text(r, x + (i == M_RESUME ? 0 : 2 * cw), y, k, c, i == M_RESUME && starting ? "Zurück zum Startmenü" : i == M_TITLE && playing() ? "Netzwerkspiel verlassen" : label[i]);
             value(i, v, sizeof v - 8);
             clip(v, 26);
             int arrows = on && *v && i != M_PAD && i != M_WHO;
@@ -348,9 +449,10 @@ void menu_draw(SDL_Renderer *r) {
             }
         }
     }
-    const char *help = capture ? (page != PAGE_PAD ? "Gewünschte Taste drücken · F12 bricht ab" : "Knopf drücken oder Stick bewegen · Esc bricht ab")
+    const char *help = typing ? "Adresse des Gastgebers tippen · Enter: verbinden · Esc" : page == PAGE_START ? "Pfeile: wählen · Enter: los" : page == PAGE_NET ? (n_games ? "Pfeile: wählen · Enter · Esc: zurück" : "Suche Spiele im eigenen Netz ...")
+        : page == PAGE_LOBBY ? (net_state == NET_HOSTING ? "Mitspieler starten dasselbe Programm und treten bei." : "Der Gastgeber startet das Spiel.") : capture ? (page != PAGE_PAD ? "Gewünschte Taste drücken · F12 bricht ab" : "Knopf drücken oder Stick bewegen · Esc bricht ab")
         : page == PAGE_WHO ? "Links/rechts: Spieler wählen · Esc: zurück" : page == PAGE_MAIN ? "Pfeile: wählen und ändern · Enter · F12: zurück ins Spiel" : "Enter: neu belegen · Entf: leeren · Esc: zurück";
     const char *line = *note ? note : help;
-    float fit = 56.0f / ui_columns(line);
+    float fit = (small ? 42.0f : 56.0f) / ui_columns(line);
     ui_text(r, x, y + row_h * 0.6f, fit < 1 ? k * fit : k, *note ? 0xFFC060 : 0x8090A8, line);
 }

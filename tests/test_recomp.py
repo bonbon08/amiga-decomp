@@ -367,7 +367,7 @@ def test_settings_roundtrip(tmp_path):
     prog.write_text('''#include <assert.h>
 #include "ui.h"
 #include "profile.h"
-u8 joy[4], mouse_x, mouse_y, mouse2_x, mouse2_y, mouse2_on; Game game = {.input = -1, .port1 = -1, .players = -1, .mouse = -1}; u64 disk_hash(void) { return 7; } void key_event(int c, int d) {}
+u8 joy[4], mouse_x, mouse_y, mouse2_x, mouse2_y, mouse2_on; Game game = {.input = -1, .port1 = -1, .players = -1, .mouse = -1}; u64 disk_hash(void) { return 7; } void key_event(int c, int d) {} int net_state; void net_key(int c, int d) {} void net_stick(u8 s, u8 b) {}
 int main(int n, char **v) {
     settings_load();
     if (n == 1) {

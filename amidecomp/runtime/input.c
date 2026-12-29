@@ -6,6 +6,7 @@
 #include "ui.h"
 #include "state.h"
 #include "profile.h"
+#include "net.h"
 
 const char *action_name[A_N] = {"Hoch / Springen", "Runter", "Links", "Rechts", "Feuer", "Zweiter Knopf", "Amiga: Leertaste", "Amiga: Escape",
                                 "Amiga: Return", "Linke Maustaste", "Dauerfeuer (halten)", "Stand speichern", "Stand laden", "Dieses Menü", "Eingabe umschalten"};
@@ -99,7 +100,7 @@ static int old_source, old_port1;            /* spielunabhaengig; gelten fuer Sp
 static struct { const char *name; int *v, lo, hi; } numbers[] = {
     {"vollbild", &set.fullscreen, 0, 1}, {"seitenverhaeltnis", &set.aspect, 0, ASPECT_N - 1}, {"ganzzahlig", &set.integer, 0, 1},
     {"lautstaerke", &set.volume, 0, 100}, {"port1", &old_port1, 0, 1}, {"eingabe", &old_source, 0, 2}, {"breitbild", &set.wide, -1, 1},
-    {"verlauf", &set.sky, -1, 1}, {"glaetten", &set.smooth, -1, 16}, {"dauerfeuer", &set.autofire, 0, 3}, {"platz", &set.slot, 1, SLOTS}, {"hd", &set.scale, -1, 4}};
+    {"verlauf", &set.sky, -1, 1}, {"glaetten", &set.smooth, -1, 16}, {"dauerfeuer", &set.autofire, 0, 3}, {"platz", &set.slot, 1, SLOTS}, {"hd", &set.scale, -1, 4}, {"startmenue", &set.start, 0, 1}};
 /* Steuerung je Spiel: "spiel <Kennung> eingabe port1 spieler maus geraete..."; Zeilen anderer Spiele bleiben stehen */
 static char others[200][120];
 static int n_others;
@@ -123,7 +124,7 @@ static void game_defaults(void) {
 }
 void settings_load(void) {
     char path[512], line[300], a[40], guid[40];
-    set = (Settings){.volume = 100, .slot = 1, .wide = -1, .sky = -1, .smooth = -1, .scale = -1};
+    set = (Settings){.volume = 100, .slot = 1, .start = 1, .wide = -1, .sky = -1, .smooth = -1, .scale = -1};
     keys_default();
     keys2_default();
     n_others = old_source = old_port1 = 0;
@@ -140,6 +141,7 @@ void settings_load(void) {
             continue;
         }
         if (!strncmp(line, "audio ", 6)) { snprintf(set.audio, sizeof set.audio, "%s", line + 6); continue; }
+        if (!strncmp(line, "netz ", 5)) { snprintf(set.address, sizeof set.address, "%.63s", line + 5); continue; }
         if (!strncmp(line, "controller ", 11)) { snprintf(set.guid, sizeof set.guid, "%.39s", line + 11); continue; }
         if (!strncmp(line, "controllername ", 15)) { snprintf(set.pad_name, sizeof set.pad_name, "%.79s", line + 15); continue; }
         if (sscanf(line, "taste %39s %d %d %d", a, &s, &k, &i) == 4 && (s & ~1) == 0) {
@@ -168,6 +170,7 @@ void settings_save(void) {
         fprintf(f, "%s %d\n", numbers[n].name, *numbers[n].v);
     for (int a = 0; a < A_STICK; a++) fprintf(f, "taste2 %s %d %d\n", action_id[a], set.key2[a].kind, set.key2[a].id);
     if (*set.audio) fprintf(f, "audio %s\n", set.audio);
+    if (*set.address) fprintf(f, "netz %s\n", set.address);
     if (*set.guid) fprintf(f, "controller %s\ncontrollername %s\n", set.guid, set.pad_name);
     for (int a = 0; a < A_N; a++) for (int s = 0; s < 2; s++) fprintf(f, "taste %s %d %d %d\n", action_id[a], s, set.key[a][s].kind, set.key[a][s].id);
     for (int m = 0; m < n_maps; m++) for (int a = 0; a < A_N; a++) for (int s = 0; s < 2; s++)
@@ -267,6 +270,7 @@ static int keyboard_used(void) {              /* fehlt der gewaehlte Controller,
 }
 /* Automatisch: mehrere Spieler erst, wenn das Spiel sie kennt und mindestens zwei Controller da sind; sonst steuern alle Geraete Spieler 1 */
 int players_now(void) {
+    if (net_state == NET_PLAYING) return 1;      /* alle Geraete hier sind ein Mitspieler */
     if (set.players) return set.players;
     int most = game.players > 0 ? game.players : 1;
     if (set.source != SRC_ALL || n_pads < 2) return 1;
@@ -309,7 +313,7 @@ static int amiga_key(const SDL_Keysym *k) {
     for (unsigned i = 0; i < sizeof more / sizeof *more; i++) if (more[i].s == s) return more[i].c;
     return -1;
 }
-static void send_key(int code, int down) { if (key_down[code] != down) { key_down[code] = down; key_event(code, down); } }
+static void send_key(int code, int down) { if (key_down[code] != down) { key_down[code] = down; if (net_state == NET_PLAYING) net_key(code, down); else key_event(code, down); } }
 static int is_key(int action, int scancode) { return (set.key[action][0].kind && set.key[action][0].id == scancode) || (set.key[action][1].kind && set.key[action][1].id == scancode); }
 void input_key(const SDL_KeyboardEvent *k) {
     if (k->repeat) return;
@@ -326,7 +330,7 @@ void input_key(const SDL_KeyboardEvent *k) {
     if (code >= 0) send_key(code, down);     /* alles Unbelegte geht als Amiga-Taste ans Spiel */
 }
 static void sticks_clear(void) {
-    memset(joy, 0, 4);
+    if (net_state == NET_PLAYING) net_stick(0, 0); else memset(joy, 0, 4);
     for (int p = 0; p < 4; p++) pulse(p, 0, 0);
 }
 void input_release(void) {
@@ -337,13 +341,47 @@ void input_release(void) {
     swallow = 1;
 }
 /* Richtungen bewegen den Mauszeiger, erst langsam, gehalten schneller */
+static int held[2];
 static void steer(int p, u8 stick, u8 *x, u8 *y) {
-    static int held[2];
     if (!(stick & 15)) { held[p] = 0; return; }
     int v = 1 + held[p]++ / 5;
     if (v > 7) v = 7;
     *x += (stick & 8 ? v : 0) - (stick & 4 ? v : 0);
     *y += (stick & 2 ? v : 0) - (stick & 1 ? v : 0);
+}
+/* Spieler 1 sitzt ueblicherweise an Anschluss 2, Spieler 3 und 4 am Vier-Spieler-Adapter; im Mausbetrieb Spieler 1 an der Maus */
+static void to_ports(const u8 stick[4], int mouse, int port1) {
+    int swap = port1 || mouse;
+    memset(joy, 0, 4);
+    for (int p = 0; p < 4; p++) {
+        u8 j = stick[p];
+        if (mouse && p < 2) {
+            if (p) steer(1, j, &mouse2_x, &mouse2_y); else steer(0, j, &mouse_x, &mouse_y);
+            j &= 48;
+        }
+        joy[p > 1 ? p : swap ? p : !p] = j;
+    }
+}
+void input_net_reset(void) { memset(held, 0, sizeof held); }
+void input_net(const NetInput in[NET_MAX], int n, const NetRules *r) {
+    int seats = game.players > 1 ? game.players : 1;     /* kennt das Spiel nur einen, steuern alle gemeinsam */
+    u8 stick[4] = {0};
+    int two = r->mouse && n > 1 && seats > 1, left = 0, right = 0;
+    for (int k = 0; k < NET_MAX; k++) {
+        int p = k % seats;
+        stick[p] |= in[k].stick;
+        for (int i = 0; i < in[k].n_keys; i++) key_event(in[k].keys[i] & 127, !(in[k].keys[i] & 128));
+        if (p == 0 || !two) { mouse_x += in[k].dx; mouse_y += in[k].dy; left |= in[k].buttons & 1; right |= in[k].buttons & 2; }
+        else if (p == 1) {
+            mouse2_x += in[k].dx; mouse2_y += in[k].dy;
+            if (in[k].buttons & 1) stick[1] |= 16;
+            if (in[k].buttons & 2) stick[1] |= 32;
+        }
+    }
+    to_ports(stick, r->mouse, r->port1);
+    mouse2_on = two;
+    if (left) joy[0] |= 16;
+    if (right) joy[0] |= 32;
 }
 int input_poll(void) {
     static const int code[A_N] = {[A_SPACE] = 0x40, [A_ESC] = 0x45, [A_RETURN] = 0x44};
@@ -384,19 +422,16 @@ int input_poll(void) {
     if (PRESSED(A_MENU)) todo = DO_MENU;
     for (int a = 0; a < A_N; a++) if (code[a] && now_down[a] != act_down[a]) send_key(code[a], now_down[a]);
     memcpy(act_down, now_down, sizeof act_down);
-    /* Spieler 1 sitzt ueblicherweise an Anschluss 2, Spieler 3 und 4 am Vier-Spieler-Adapter; im Mausbetrieb Spieler 1 an der Maus */
-    int swap = set.port1 || set.mouse;
-    memset(joy, 0, 4);
     for (int p = 0; p < 4; p++) {
         int rate = set.autofire ? fire_rates[set.autofire] : fire_rate;
         if (turbo[p]) stick[p] |= 16, rate = rate ? rate : fire_rates[2];
-        u8 j = pulse(p, stick[p], rate);
-        if (set.mouse && p < 2) {
-            if (p) steer(1, j, &mouse2_x, &mouse2_y); else steer(0, j, &mouse_x, &mouse_y);
-            j &= 48;
-        }
-        joy[p > 1 ? p : swap ? p : !p] = j;
+        stick[p] = pulse(p, stick[p], rate);
     }
+    if (net_state == NET_PLAYING) {
+        net_stick(stick[0], (buttons & SDL_BUTTON_LMASK || now_down[A_MOUSE] ? 1 : 0) | (buttons & SDL_BUTTON_RMASK ? 2 : 0));
+        return todo;
+    }
+    to_ports(stick, set.mouse, set.port1);
     mouse2_on = set.mouse && players_now() > 1;
     if (buttons & SDL_BUTTON_LMASK || now_down[A_MOUSE]) joy[0] |= 16;
     if (buttons & SDL_BUTTON_RMASK) joy[0] |= 32;

@@ -268,7 +268,7 @@ def cmd_flux(a) -> int:
 
 
 def cmd_aga(a) -> int:
-    exe = port.aga([Path(d) for d in a.adf], Path(a.out))
+    exe = port.aga([Path(d) for d in a.adf], Path(a.out), learned=Path(a.learned) if a.learned else None)
     print(f"Fertig: {exe} ({exe.stat().st_size / 1e6:.1f} MB)")
     return 0
 
@@ -381,6 +381,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("aga", help="Spiel fuer AGA-Amigas (68020, bis vier Disketten) als eine Programmdatei bauen")
     s.add_argument("adf", nargs="+", help="Disketten in der Reihenfolge DF0 bis DF3")
     s.add_argument("-o", "--out", required=True, help="Name der fertigen Programmdatei")
+    s.add_argument("--learned", help="Ordner mit learn/ aus Messlaeufen (--learn DATEI.txt); ohne laeuft alles im Interpreter")
     s.set_defaults(func=cmd_aga)
 
     s = sub.add_parser("bundle", help="Uebersetztes Spiel als eine einzige Programmdatei bauen (Diskette, Profil, SDL inklusive)")

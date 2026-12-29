@@ -4,11 +4,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include "amiga.h"
 #include "remaster.h"
 #include "state.h"
 #include "profile.h"
+#include "script.h"
+#include "net.h"
+#include "dos.h"
 int window_main(const char *title, int scale);
+int start_menu = 1;
+const char *demo_state, *demo_input;
 
 static void shot(const char *dir, int n) {
     char name[512];
@@ -29,26 +35,40 @@ static void shot(const char *dir, int n) {
     }
     fclose(f);
 }
-/* Eingabedatei: "bild befehl": joy1 <bits>, joy0 <bits>, key <hex> <0|1>, poke <adresse> <byte> */
-static struct { int frame, kind, a, b; } script[4096];
-static int n_script;
-static void load_script(const char *path) {
-    FILE *f = fopen(path, "r");
-    char line[128], what[16];
-    if (!f) { perror(path); exit(1); }
-    while (n_script < 4096 && fgets(line, sizeof line, f)) {
-        int fr, a, b = 0;
-        if (sscanf(line, "%d %15s %i %i", &fr, what, &a, &b) < 3) continue;
-        script[n_script].frame = fr; script[n_script].a = a; script[n_script].b = b;
-        script[n_script++].kind = !strcmp(what, "disk") ? 4 : !strcmp(what, "mouse") ? 5 : !strcmp(what, "poke") ? 3 : !strcmp(what, "key") ? 2 : !strcmp(what, "joy0") ? 0 : 1;
-    }
-    fclose(f);
-}
 FILE *res_open(const char *path, const char *mode) {
     if (strncmp(path, "@/", 2)) return fopen(path, mode);
     for (const Embedded *e = embedded; e->name; e++)
         if (!strcmp(e->name, path)) return fmemopen((void *)e->data, e->end - e->data, "rb");
     return 0;
+}
+/* Netzwerkspiel ohne Fenster: das Eingabeskript zaehlt ab dem gemeinsamen Start */
+static int net_headless(int frames, int others, const char *to, const char *shots, int every) {
+    u8 stick[2] = {0, 0};
+    const char *m;
+    int done = 0;
+#define TELL while ((m = net_message())) fprintf(stderr, "[netz] %s\n", m)
+    if (!(to ? net_join(to) : net_host())) { TELL; return 1; }
+    for (int waited = 0; net_state != NET_PLAYING; waited++) {
+        usleep(2000);
+        net_poll();
+        TELL;
+        if (net_state == NET_OFF || waited > 15000) return 1;
+        if (net_state == NET_HOSTING && net_players() == others + 1) net_start((NetRules){.mouse = game.mouse > 0, .port1 = game.port1 > 0, .wide = rm_wide});
+    }
+    script_seek(0);
+    while (done < frames && net_state == NET_PLAYING) {
+        net_poll();
+        TELL;
+        script_step(done, stick);
+        net_stick(stick[1], stick[0] & 16 ? 1 : 0);
+        if (net_advance()) { static i16 buf[8192][2]; audio_take(buf[0], 8192); if (shots && every && done % every == 0) shot(shots, done); done++; } else usleep(300);
+    }
+    printf("Netz: Platz %d von %d, Bild %u, Verzoegerung %d, Abgleiche %d, Speicher %016llx\n", net_seat, net_players(), net_frame(), net_delay(), net_resyncs,
+           (unsigned long long)fnv(ram, RAM_SIZE, FNV));
+    fflush(stdout);
+    for (int k = 0; k < 500 && net_state == NET_PLAYING; k++) { net_poll(); usleep(1000); }     /* die anderen fertig werden lassen */
+    net_leave();
+    return done == frames ? 0 : 1;
 }
 int main(int argc, char **given) {
     /* eingebaute Optionen zuerst, damit die eigenen sie ueberstimmen */
@@ -59,14 +79,15 @@ int main(int argc, char **given) {
     for (int i = 0; i < n_args; i++) argv[1 + i] = (char *)embedded_args[i];
     for (int i = 1; i < argc; i++) argv[n_args + i] = given[i];
     argc += n_args;
-    int frames = 0, every = 0, scale = 1;
+    int frames = 0, every = 0, scale = 1, net_wait = 0;
+    const char *net_to = 0;
     const char *disk = 0, *shots = 0, *learn = 0, *wav = 0, *dump = 0, *gfx = 0, *from = 0, *to = 0, *sounds = 0;
     for (int i = 1; i < argc; i++) {
 #define ARG(n) (!strcmp(argv[i], n) && i + 1 < argc)
         if (ARG("--frames")) frames = atoi(argv[++i]);
         else if (ARG("--shots")) shots = argv[++i];
         else if (ARG("--every")) every = atoi(argv[++i]);
-        else if (ARG("--input")) load_script(argv[++i]);
+        else if (ARG("--input")) { if (!script_load(argv[++i])) { perror(argv[i]); return 1; } }
         else if (ARG("--learn")) learn = argv[++i];
         else if (ARG("--wav")) wav = argv[++i];
         else if (ARG("--dump")) dump = argv[++i];
@@ -83,6 +104,12 @@ int main(int argc, char **given) {
         else if (ARG("--autofire")) fire_rate = atoi(argv[++i]);
         else if (ARG("--load-state")) from = argv[++i];
         else if (ARG("--save-state")) to = argv[++i];
+        else if (ARG("--demo-state")) demo_state = argv[++i];
+        else if (ARG("--demo-input")) demo_input = argv[++i];
+        else if (!strcmp(argv[i], "--play")) start_menu = 0;
+        else if (ARG("--net-host")) net_wait = atoi(argv[++i]);
+        else if (ARG("--net-join")) net_to = argv[++i];
+        else if (ARG("--net-port")) net_port = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--no-picture")) no_picture = 1;
         else if (ARG("--dump-sounds")) sounds = argv[++i];
         else if (!strcmp(argv[i], "--interpret")) use_translated = 0;
@@ -104,23 +131,19 @@ int main(int argc, char **given) {
     amiga_boot();
     if (from) { const char *e = state_load(from); if (e) { fprintf(stderr, "%s: %s\n", from, e); return 1; } }
     int rc = 0;
+    if (learn || from) start_menu = 0;
     if (!frames) rc = window_main(disk, scale);
+    else if (net_wait || net_to) rc = net_headless(frames, net_wait, net_to, shots, every);
     else {
         FILE *w = wav ? fopen(wav, "wb") : 0;
         u64 hash = 1469598103934665603ull;
         u32 total = 0;
         if (w) fseek(w, 44, SEEK_SET);
-        int f0 = frame_count, s = 0;              /* nach --load-state zaehlt das Eingabeskript weiter */
+        int f0 = frame_count;                     /* nach --load-state zaehlt das Eingabeskript weiter */
         u8 stick[2] = {0, 0};                     /* wie im Fenster: Spieler 1 an Anschluss 2 */
-        for (; s < n_script && script[s].frame < f0; s++) if (script[s].kind < 2) stick[script[s].kind] = script[s].a;
+        script_seek(f0);
         for (int f = f0; f < f0 + frames; f++) {
-            for (; s < n_script && script[s].frame <= f; s++) {
-                if (script[s].kind == 4) disk_swap(script[s].a - 1);
-                else if (script[s].kind == 3) W8(script[s].a, script[s].b);
-                else if (script[s].kind == 2) key_event(script[s].a, script[s].b);
-                else if (script[s].kind == 5) { mouse_x += script[s].a; mouse_y += script[s].b; }
-                else stick[script[s].kind] = script[s].a;
-            }
+            script_step(f, stick);
             joy[0] = stick[0]; joy[1] = fire_pulse(stick[1], fire_rate);
             amiga_frame();
             static i16 buf[8192][2];

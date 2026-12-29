@@ -1,0 +1,40 @@
+6560 start
+9250 end
+4500 joy0 16
+4510 joy0 0
+5700 mouse 5 18
+5702 mouse 5 18
+5704 mouse 5 18
+5706 mouse 5 18
+5708 mouse 5 18
+5710 mouse 5 18
+5712 mouse 5 18
+5714 mouse 5 18
+5760 joy0 16
+5772 joy0 0
+6300 joy0 16
+6312 joy0 0
+6800 joy0 16
+6812 joy0 0
+6862 mouse -1 15
+6864 mouse -1 14
+6866 mouse -2 15
+6868 mouse -1 15
+6870 mouse -1 14
+6872 mouse -1 15
+6880 joy0 16
+6885 joy0 0
+6898 mouse 3 -14
+6900 mouse 3 -14
+6902 mouse 3 -15
+6904 mouse 3 -14
+6906 mouse 4 -14
+6908 mouse 3 -15
+6910 mouse 3 -14
+6912 mouse 3 -14
+6924 joy0 16
+6929 joy0 0
+6946 joy0 16
+6951 joy0 0
+6968 joy0 16
+6973 joy0 0

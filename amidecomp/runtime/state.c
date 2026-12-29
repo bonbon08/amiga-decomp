@@ -1,4 +1,6 @@
+#define _GNU_SOURCE
 /* Speicherstaende: kompletter Zustand von CPU, Speicher und Chips, immer an einer Bildgrenze */
+#include <ftw.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -26,53 +28,88 @@ static size_t all(State *s) {
     amiga_state(s); hle_state(s); rm_objects_state(s); rm_state(s);
     return s->pos;
 }
-const char *state_save(const char *path) {
-    char tmp[1100];
+const char *state_pack(u8 **out, size_t *n) {
     if (crashed) return "Das Spiel ist abgestürzt";
     amiga_before_save();
     State s = {ST_SIZE};
     Head h = {"AMISTAND", VERSION, all(&s), disk_hash(), rm_patch_hash()};
-    s.buf = malloc(h.size);
-    if (!s.buf) return "Kein Speicher frei";
+    u8 *data = calloc(1, sizeof h + h.size);
+    if (!data) return "Kein Speicher frei";
+    s.buf = data + sizeof h;
     s.mode = ST_SAVE;
     all(&s);
     h.check = fnv(s.buf, h.size, FNV);
+    memcpy(data, &h, sizeof h);
+    *out = data; *n = sizeof h + h.size;
+    return 0;
+}
+const char *state_save(const char *path) {
+    char tmp[1100];
+    u8 *data;
+    size_t n;
+    const char *err = state_pack(&data, &n);
+    if (err) return err;
     snprintf(tmp, sizeof tmp, "%s.neu", path);         /* erst fertig schreiben, dann ersetzen */
     FILE *f = fopen(tmp, "wb");
-    int ok = f && fwrite(&h, sizeof h, 1, f) == 1 && fwrite(s.buf, h.size, 1, f) == 1;
+    int ok = f && fwrite(data, n, 1, f) == 1;
     if (f && fclose(f)) ok = 0;
     if (ok && rename(tmp, path)) ok = 0;
     if (!ok && f) remove(tmp);
-    free(s.buf);
+    free(data);
     return ok ? 0 : "Datei nicht schreibbar";
 }
-/* Aendert nur dann etwas, wenn die Datei vollstaendig passt */
-const char *state_load(const char *path) {
+/* Aendert nur dann etwas, wenn die Daten vollstaendig passen */
+const char *state_unpack(const u8 *data, size_t n) {
     Head h;
     State s = {ST_SIZE};
-    size_t want = 0;
     int dos_was = dos_on;
     const char *err = 0;
-    FILE *f = fopen(path, "rb");
-    if (!f) return "Platz ist leer";
-    if (fread(&h, sizeof h, 1, f) != 1 || memcmp(h.magic, "AMISTAND", 8)) err = "Kein Speicherstand";
-    else if (dos_on = h.version >> 8 & 1, want = all(&s), h.version != VERSION || h.size != want) err = "Von einer anderen Programmversion";
+    if (n < sizeof h || memcmp(data, "AMISTAND", 8)) return "Kein Speicherstand";
+    memcpy(&h, data, sizeof h);
+    dos_on = h.version >> 8 & 1;
+    size_t want = all(&s);
+    s.buf = (u8 *)data + sizeof h;
+    if (h.version != VERSION || h.size != want) err = "Von einer anderen Programmversion";
     else if (h.disk != disk_hash()) err = "Gehört zu einer anderen Diskette";
-    else if (!(s.buf = malloc(want))) err = "Kein Speicher frei";
-    else if (fread(s.buf, want, 1, f) != 1 || fnv(s.buf, want, FNV) != h.check) err = "Datei ist beschädigt";
+    else if (n < sizeof h + want || fnv(s.buf, want, FNV) != h.check) err = "Datei ist beschädigt";
     else if (h.patches != rm_patch_hash() && rm_state_patched(s.buf + want)) err = "Mit einem anderen Profil gespeichert";
+    if (err) { dos_on = dos_was; return err; }
+    s.mode = ST_LOAD;
+    all(&s);
+    crashed = 0;
+    recomp_flush();
+    rm_state_loaded();
+    amiga_state_loaded();
+    return 0;
+}
+const char *state_load(const char *path) {
+    FILE *f = res_open(path, "rb");
+    if (!f) return "Platz ist leer";
+    size_t n = 0, room = 1 << 24;
+    u8 *data = malloc(room);
+    if (data) n = fread(data, 1, room, f);
     fclose(f);
-    if (!err) {
-        s.mode = ST_LOAD;
-        all(&s);
-        crashed = 0;
-        recomp_flush();
-        rm_state_loaded();
-        amiga_state_loaded();
-    }
-    if (err) dos_on = dos_was;
-    free(s.buf);
+    const char *err = data ? state_unpack(data, n) : "Kein Speicher frei";
+    free(data);
     return err;
+}
+/* -- Ordner fuer Beschriebenes ------------------------------------------ */
+static char apart_dir[200];
+static int drop(const char *p, const struct stat *i, int kind, struct FTW *w) { (void)i; (void)kind; (void)w; return remove(p); }
+static void apart_end(void) { if (*apart_dir) nftw(apart_dir, drop, 8, FTW_DEPTH | FTW_PHYS); *apart_dir = 0; }
+void save_apart(int on) {
+    static int once;
+    if (!once++) atexit(apart_end);
+    apart_end();
+    if (!on) return;
+    const char *t = getenv("TMPDIR");
+    snprintf(apart_dir, sizeof apart_dir, "%.150s/amidecomp.XXXXXX", t && *t ? t : "/tmp");
+    if (!mkdtemp(apart_dir)) { perror(apart_dir); strcpy(apart_dir, "/dev/null/x"); }
+}
+void save_base(char *out, int max) {
+    if (*apart_dir) { snprintf(out, max, "%s", apart_dir); return; }
+    state_path(1, out, max);
+    *strrchr(out, '/') = 0;
 }
 void mkdir_quiet(const char *path) { mkdir(path, 0755); }
 void state_path(int slot, char *out, int max) {

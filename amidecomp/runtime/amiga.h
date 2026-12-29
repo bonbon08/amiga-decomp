@@ -55,6 +55,8 @@ int disk_write(int drive, u32 off, const u8 *src, u32 len);    /* ganze Sektoren
 void disk_flush(void);                       /* Geschriebenes sofort ablegen */
 int disk_written(void);                      /* hat das Spiel je geschrieben? */
 extern int save_failed;                      /* Ablegen ging schief */
+void disks_fresh(int apart);                 /* vor amiga_boot: unbeschriebene Disketten, dann eigene Spielstaende (apart 0) */
+void disks_order(const char *s);             /* "132": Disketten 1, 3, 2 in DF0 bis DF2 */
 int amiga_loading(void);
 int amiga_dark(void);
 extern int skipping;

@@ -6,6 +6,8 @@ uebernimmt der Interpreter. Nachgeladener und selbstveraendernder Code braucht s
 """
 from __future__ import annotations
 
+import re
+from bisect import bisect_left
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -20,6 +22,9 @@ class Layer:
     insns: set[int] = field(default_factory=set)
     variable: set[int] = field(default_factory=set)        # zur Laufzeit gelesene Operandenbytes
     ahead: dict[int, set[int]] = field(default_factory=dict)  # Bytes, die hinter Befehlen gesehen wurden
+    split: set[int] = field(default_factory=set)           # Bloecke, die fuer sich allein gelten sollen
+    single: set[int] = field(default_factory=set)          # im Einzelschritt (Trace-Bit) gelaufen: genau ein Befehl je Stueck
+    trap: set[int] = field(default_factory=set)            # ungueltige Befehle: loesen nur ihre Ausnahme aus
 
     def word(self, a: int) -> int:
         return self.mem[a] << 8 | self.mem[a + 1]
@@ -40,20 +45,33 @@ def _emit(layer: Layer, addr: int, need: bool = True) -> Literal:
     if addr in layer.variable or addr + 1 in layer.variable:
         raise Illegal
     t = _target(op, addr, layer.word)
-    if t is not None and (t & 1 or (addr + 2 in layer.variable and (op & 0xFF == 0 or op >> 12 == 5))):
-        raise Illegal  # veraendertes Sprungziel: Interpreter
+    if t is not None and (op & 0xFF == 0 or op >> 12 == 5) and (addr + 2 in layer.variable or addr + 3 in layer.variable):
+        t = None       # veraendertes Sprungziel: wird zur Laufzeit gelesen
+    if t is not None and t & 1:
+        raise Illegal
     x = Literal(op, addr, layer.word, layer.variable, t)
     x.need = need
+    if addr in layer.trap:
+        x.pos, x.cycles, x.ends = addr + 2, 34, True
+        x.add(f"c->pc = {addr:#x}; exception(c, {10 if op >> 12 == 10 else 11 if op >> 12 == 15 else 4}); return;")
+        return x
     emit(x)
     return x
 
 
 def load_trace(text: str) -> list[Layer]:
-    """Liest das Protokoll der Laufzeit: je Zeile Adresse und 10 Bytes ab dem ausgefuehrten Befehl."""
+    """Liest das Protokoll der Laufzeit: je Zeile Adresse und 10 Bytes ab dem ausgefuehrten Befehl.
+    "! Adresse": hier war das uebersetzte Stueck veraltet, weil sich Bytes in seiner Nachbarschaft geaendert hatten."""
     seen: dict[int, dict[bytes, None]] = {}
+    split: set[int] = set()
+    single: set[int] = set()
     for line in text.splitlines():
         a, _, b = line.partition(" ")
-        if b:
+        if a == "!":
+            split.add(int(b, 16))
+        elif a == "*":
+            single.add(int(b, 16))
+        elif b:
             seen.setdefault(int(a, 16), {})[bytes.fromhex(b)] = None
     layers: list[Layer] = []
     for addr in sorted(seen):
@@ -65,7 +83,8 @@ def load_trace(text: str) -> list[Layer]:
             try:
                 size = _emit(probe, addr).pos - addr
             except Illegal:
-                continue
+                probe.trap.add(addr)
+                size = 2
             data = variants[0][:size]
             var = {addr + i for i in range(size) if len({v[i] for v in variants}) > 1}
             # Folgebytes frueherer Befehle zeigen, zu welcher Fassung des Speichers dieser gehoert
@@ -88,8 +107,33 @@ def load_trace(text: str) -> list[Layer]:
                     lay.ahead.setdefault(addr + i, set()).add(v[i])
             lay.mem.update(enumerate(data, addr))
             lay.insns.add(addr)
+            lay.trap |= probe.trap
             lay.variable |= var
+    for lay in layers:
+        lay.split, lay.single = split, single
+    _isolate(layers)
     return layers
+
+
+def _isolate(layers: list[Layer]) -> None:
+    """Selbstveraendernder Code: Hat ein Befehl mehrere Fassungen, seine Nachbarn aber nicht, bekommt er ein eigenes Stueck."""
+    where: dict[int, list[Layer]] = {}
+    for lay in layers:
+        for a in lay.insns:
+            where.setdefault(a, []).append(lay)
+    alone: set[int] = set()
+    for a, group in where.items():
+        if len(group) < 2:
+            continue
+        for lay in group:
+            near = [lay.mem.get(a + d) for d in (-2, -1)]
+            if None in near:
+                continue
+            if any(other is not lay and all(other.mem.get(a + d, n) == n for d, n in zip((-2, -1), near)) for other in group):
+                alone.add(a)
+                break
+    for lay in layers:
+        lay.split = lay.split | alone
 
 
 def from_analysis(data: bytes, base: int, addrs: Iterable[int], variable: Iterable[int] = ()) -> Layer:
@@ -135,10 +179,31 @@ class Translator:
         # jede bekannte Einsprungadresse aus Konstanten wird deshalb zusaetzlich Anfang.
         for a in order:
             for s in items[a].out:
-                if s.startswith("CALL(0x"):
-                    leaders.add(int(s[5:].split(",")[0], 16))
+                if m := re.match(r"CALL\((0x[0-9a-f]+),", s):
+                    leaders.add(int(m.group(1), 16))
         for run in runs:
-            self._chunk(layer, items, run, leaders & have)
+            for part in self._parts(layer, run, leaders):
+                leaders.add(part[0])
+                self._chunk(layer, items, part, leaders & have)
+
+    @staticmethod
+    def _parts(layer: Layer, run: list[int], leaders: set[int]) -> list[list[int]]:
+        """Trennt Bloecke ab, die fuer sich allein gelten sollen."""
+        blocks: list[list[int]] = []
+        for a in run:
+            if not blocks or a in leaders or a in layer.split or a in layer.single or blocks[-1][-1] in layer.single or blocks[-1][-1] in layer.split:
+                blocks.append([])
+            blocks[-1].append(a)
+        parts: list[list[int]] = []
+        glue = False
+        for b in blocks:
+            single = any(a in layer.split or a in layer.single for a in b)
+            if glue and not single:
+                parts[-1] += b
+            else:
+                parts.append(b)
+            glue = not single
+        return parts
 
     def _chunk(self, layer: Layer, items: dict, run: list[int], leaders: set[int]) -> None:
         n = len(self.chunks)
@@ -148,7 +213,7 @@ class Translator:
             if a in inside:
                 blocks.append([])
             blocks[-1].append(a)
-        body = []
+        body, middle = [], []
         for block in blocks:
             live, text = set("XNZVC"), []
             for a in reversed(block):
@@ -156,22 +221,29 @@ class Translator:
                 if x.writes and not x.writes & live:
                     x = _emit(layer, a, need=False)
                 live = (live - x.writes) | x.reads
-                text.append(self._statement(x, inside, run))
-            cost = sum(items[a].cycles for a in block)
+                text.append((f"I{a:x}: " if a != block[0] else "") + self._statement(x, inside, run))
+            cost = rest = sum(items[a].cycles for a in block)
+            for a in block[1:]:                   # auch mitten im Block einsteigen: nur die restlichen Takte zaehlen
+                rest -= items[self._before(block, a)].cycles
+                middle.append(f"case {a:#x}: c->cyc -= {rest}; goto I{a:x};")
             body.append(f"L{block[0]:x}: BLOCK({block[0]:#x}, {cost});")
             body += reversed(text)
         end = items[run[-1]].pos
         start = run[0]
-        cases = " ".join(f"case {a:#x}: goto L{a:x};" for a in sorted(inside))
-        self.code.append(f"static void f{n}(Cpu *c) {{ /* {start:#x}-{end:#x} */\nswitch (c->pc) {{ {cases} default: return; }}\n"
+        cases = " ".join([*(f"case {a:#x}: goto L{a:x};" for a in sorted(inside)), *middle])
+        self.code.append(f"void f{n}(Cpu *c) {{ /* {start:#x}-{end:#x} */\nswitch (c->pc) {{ {cases} default: return; }}\n"
                          + "\n".join(body) + f"\nc->pc = {end:#x};\n}}")
         data = ",".join(str(layer.mem[a]) for a in range(start, end))
-        self.code.append(f"static const u8 b{n}[] = {{{data}}};")
+        self.code.append(f"const u8 b{n}[] = {{{data}}};")
         var = sorted(a - start for a in range(start, end) if a in layer.variable)
-        self.code.append(f"static const u16 v{n}[] = {{{','.join(map(str, [*var, 0xFFFF]))}}};")
-        self.chunks.append(f"{{{start:#x},{end:#x},f{n},b{n},v{n}}}")
-        self.entries += [f"{{{a:#x},{n}}}" for a in sorted(inside)]
+        self.code.append(f"const u16 v{n}[] = {{{','.join(map(str, [*var, 0xFFFF]))}}};")
+        self.chunks.append(f"{{{start:#x},{end:#x},f{n},b{n},v{n},{int(len(run) == 1)}}}")
+        self.entries += [f"{{{a:#x},{n}}}" for a in run]
         self.count += len(run)
+
+    @staticmethod
+    def _before(block: list[int], a: int) -> int:
+        return block[bisect_left(block, a) - 1]
 
     @staticmethod
     def _statement(x: Literal, inside: set[int], run: list[int]) -> str:
@@ -184,11 +256,29 @@ class Translator:
             out.append(s)
         return f"/* {x.addr:x} */ {{ {' '.join(out)} }}"
 
+    def units(self, size: int = 600_000) -> dict[str, str]:
+        """Dieselbe Quelle in Stuecken, die sich gleichzeitig uebersetzen lassen."""
+        head = '#include "cpu_ops.h"\n#include "recomp.h"\n'
+        parts, length = [[]], 0
+        for i in range(0, len(self.code), 3):
+            text = self.code[i:i + 3]
+            if length > size:
+                parts.append([])
+                length = 0
+            parts[-1] += text
+            length += sum(map(len, text))
+        out = {f"code{i}.c": head + "\n".join(p) + "\n" for i, p in enumerate(parts)}
+        full = Translator()
+        full.chunks, full.entries = self.chunks, self.entries
+        full.code = [f"void f{n}(Cpu *c); extern const u8 b{n}[]; extern const u16 v{n}[];" for n in range(len(self.chunks))]
+        out["code.c"] = full.source()
+        return out
+
     def source(self) -> str:
         return "\n".join([
             "/* Automatisch uebersetzt von amidecomp, nicht bearbeiten */", '#include "cpu_ops.h"', '#include "recomp.h"',
             *self.code,
-            "const Chunk chunks[] = {" + ",\n".join([*self.chunks, "{0,0,0,0,0}"]) + "};",
+            "const Chunk chunks[] = {" + ",\n".join([*self.chunks, "{0,0,0,0,0,0}"]) + "};",
             f"const int n_chunks = {len(self.chunks)};",
             "const Entry entries[] = {" + ",".join([*self.entries, "{0,0}"]) + "};",
             f"const int n_entries = {len(self.entries)};", ""])

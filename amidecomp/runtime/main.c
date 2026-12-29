@@ -100,6 +100,7 @@ int main(int argc, char **given) {
     rm_init();
     recomp_init();
     if (learn) trace_start();
+    disks_fresh(0);
     amiga_boot();
     if (from) { const char *e = state_load(from); if (e) { fprintf(stderr, "%s: %s\n", from, e); return 1; } }
     int rc = 0;

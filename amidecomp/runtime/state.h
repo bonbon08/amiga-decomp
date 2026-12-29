@@ -25,6 +25,10 @@ u64 disk_hash(void);
 /* liefern 0 oder den Grund, warum es nicht ging */
 const char *state_save(const char *path);
 const char *state_load(const char *path);
+const char *state_pack(u8 **out, size_t *n);  /* dasselbe im Speicher (malloc) */
+const char *state_unpack(const u8 *data, size_t n);
+void save_base(char *out, int max);           /* Ordner fuer Geschriebenes */
+void save_apart(int on);                      /* Wegwerfordner statt der eigenen Spielstaende */
 void state_path(int slot, char *out, int max);
 void state_label(int slot, char *out, int max);
 #endif

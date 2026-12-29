@@ -75,14 +75,38 @@ static int check(int i) {
 }
 
 /* Protokoll ausgefuehrter, noch nicht uebersetzter Befehle: bis zu 8 Fassungen je Adresse */
-typedef struct { u8 n, b[8][10]; } Seen;
+typedef struct { u8 n, stale, step, (*b)[10]; } Seen;
 static Seen **seen;
-void trace_start(void) { seen = calloc(RAM_SIZE >> 1, sizeof *seen); }
-static void trace(u32 a) {
+static FILE *snap;                  /* Abbilder der Seiten rund um neuen Code, fuer amidecomp/explore.py */
+static u8 *snap_was, *snap_near;
+static int snap_new;
+void trace_start(void) {
+    seen = calloc(RAM_SIZE >> 1, sizeof *seen);
+    snap = tmpfile(); snap_was = calloc(RAM_SIZE, 1); snap_near = calloc(RAM_SIZE >> 8, 1);
+}
+static void trace(u32 a, int stale) {
     Seen *s = seen[a >> 1];
-    if (!s) s = seen[a >> 1] = calloc(1, sizeof *s);
+    if (!s) {
+        s = seen[a >> 1] = calloc(1, sizeof *s);
+        snap_new = 1;
+        for (int p = (int)(a >> 8) - 16; p <= (int)(a >> 8) + 16; p++) if (p >= 0 && p < RAM_SIZE >> 8) snap_near[p] |= 1;
+    }
+    s->stale |= stale;
     for (int i = 0; i < s->n; i++) if (!memcmp(s->b[i], ram + a, 10)) return;
-    if (s->n < 8) memcpy(s->b[s->n++], ram + a, 10);
+    if (s->n == 64) return;
+    if (!(s->n & s->n - 1)) s->b = realloc(s->b, (s->n ? s->n * 2 : 1) * 10);
+    memcpy(s->b[s->n++], ram + a, 10);
+}
+/* Nur geaenderte Seiten; je Bild hoechstens einmal, wenn neuer Code dazukam */
+void trace_snapshot(void) {
+    if (!snap_new || !snap || ftell(snap) > 200 << 20) return;
+    snap_new = 0;
+    for (u32 p = 0; p < RAM_SIZE >> 8; p++) if (snap_near[p] && (!(snap_near[p] & 2) || memcmp(snap_was + (p << 8), ram + (p << 8), 256))) {
+        snap_near[p] |= 2;
+        memcpy(snap_was + (p << 8), ram + (p << 8), 256);
+        fwrite(&p, 4, 1, snap); fwrite(ram + (p << 8), 256, 1, snap);
+    }
+    fwrite(&(u32){0xFFFFFFFF}, 4, 1, snap);
 }
 int trace_save(const char *path) {
     FILE *f = fopen(path, "w");
@@ -93,6 +117,22 @@ int trace_save(const char *path) {
             for (int k = 0; k < 10; k++) fprintf(f, "%02x", seen[a]->b[i][k]);
             fputc('\n', f);
         }
+    for (u32 a = 0; a < RAM_SIZE >> 1; a++) if (seen[a] && seen[a]->stale) fprintf(f, "! %x\n", a * 2);
+    for (u32 a = 0; a < RAM_SIZE >> 1; a++) if (seen[a] && seen[a]->step) fprintf(f, "* %x\n", a * 2);
+    snap_new = 1;
+    trace_snapshot();
+    char name[1100];
+    snprintf(name, sizeof name, "%s", path);
+    char *dot = strrchr(name, '.');
+    if (snap && dot && !strcmp(dot, ".txt")) {
+        strcpy(dot, ".ram");
+        FILE *o = fopen(name, "wb");
+        static u8 buf[1 << 16];
+        size_t n;
+        rewind(snap);
+        while (o && (n = fread(buf, 1, sizeof buf, snap))) fwrite(buf, 1, n, o);
+        if (o) fclose(o);
+    }
     return !fclose(f);
 }
 
@@ -129,12 +169,24 @@ static int verify(Cpu *c, int k) {
 }
 
 int hle_call(Cpu *c);
+/* Uebersetztes Stueck aus genau einem Befehl, etwa fuer Kopierschutz, der sich schrittweise entschluesselt */
+static int native_step(Cpu *c, u32 pc) {
+    if (!use_translated || pc >= RAM_SIZE - 8 || pc & 1) return 0;
+    for (i32 e = first[pc >> 1]; e; e = next[e - 1]) {
+        int k = entries[e - 1].chunk;
+        if (chunks[k].single && (state[k] == VALID || (state[k] == UNKNOWN && check(k) == VALID))) { n_native++; chunks[k].fn(c); return 1; }
+    }
+    return 0;
+}
 /* Einzelschritt: nach dem Befehl folgt Ausnahme 9, ausser er wurde gar nicht erst ausgefuehrt */
 static void traced_step(Cpu *c) {
     u32 pc = c->pc;
     cpu_vector = 0;
-    n_interp++;
-    if (!(pc >= 0xF00000 && pc < 0xF10000 && hle_call(c))) interp_step(c);
+    if (!(pc >= 0xF00000 && pc < 0xF10000 && hle_call(c)) && !native_step(c, pc)) {
+        n_interp++;
+        if (seen && pc < RAM_SIZE - 10 && !(pc & 1)) { trace(pc, 0); seen[pc >> 1]->step = 1; }
+        interp_step(c);
+    }
     if (cpu_vector != 4 && cpu_vector != 8 && cpu_vector != 10 && cpu_vector != 11) { exception(c, 9); c->cyc -= CYC(34); }
 }
 void cpu_run(Cpu *c) {
@@ -155,7 +207,7 @@ void cpu_run(Cpu *c) {
                 }
                 if (e) continue;
             }
-            if (seen) trace(pc);
+            if (seen) trace(pc, first[pc >> 1] != 0 && use_translated);
         } else if (pc >= 0xF00000 && pc < 0xF10000 && hle_call(c)) continue;
         n_interp++;
         interp_step(c);

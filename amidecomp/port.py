@@ -11,7 +11,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import m68k2c, recomp
+from . import explore, m68k2c, recomp
 
 RUNTIME = Path(__file__).parent / "runtime"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "amidecomp"
@@ -141,6 +141,25 @@ def profile_for(disk: Path) -> Path | None:
     return None
 
 
+def learned_layers(folder: Path, log=print) -> list[recomp.Layer]:
+    """Alles aus den Messlaeufen: Ausgefuehrtes zuerst, dann was sich in den Speicherabbildern noch an Code findet."""
+    text = "".join(p.read_text() for p in sorted(folder.glob("*.txt")))
+    images = sorted(folder.glob("*.ram"))
+    layers = recomp.load_trace(text)
+    if images:
+        key = hashlib.sha256("\0".join([text, (Path(__file__).parent / "explore.py").read_text(), *(hashlib.sha256(p.read_bytes()).hexdigest() for p in images)]).encode()).hexdigest()[:24]
+        CACHE.mkdir(parents=True, exist_ok=True)
+        cached = CACHE / f"{key}.zeilen"
+        if not cached.exists():
+            tmp = cached.with_suffix(f".{os.getpid()}")
+            tmp.write_text(explore.explore(text, images))
+            tmp.replace(cached)
+        more = recomp.load_trace(cached.read_text())
+        log(f"{sum(len(x.insns) for x in layers)} Befehle ausgefuehrt, {sum(len(x.insns) for x in more)} weitere im Speicher gefunden")
+        layers += more
+    return layers
+
+
 def bundle(disks: list[Path], learned: Path, exe: Path, profile: Path | None, pack: Path | None, args: list[str], log=print) -> Path:
     """Eine einzige Programmdatei mit Diskette, Profil, Grafikpaket, Startoptionen und SDL."""
     learn = sorted((learned / "learn").glob("*.txt"))
@@ -158,7 +177,7 @@ def bundle(disks: list[Path], learned: Path, exe: Path, profile: Path | None, pa
         if not p.is_file():
             raise PortError(f"{p} fehlt")
     sdl = static_sdl(log)
-    build(exe, recomp.load_trace("".join(p.read_text() for p in learn)), _embed_source(files, opts + args), sdl)
+    build(exe, learned_layers(learned / "learn", log), _embed_source(files, opts + args), sdl)
     return exe
 
 
@@ -184,12 +203,11 @@ def build(exe: Path, layers: list[recomp.Layer], embed: str | None = None, sdl_c
         cflags.append("-DAGA=1")
     units = {n: (RUNTIME / n).read_text() for n in SOURCES}
     units["interp.c"] = m68k2c.interpreter_source()
-    code = tr.source()
-    units["code.c"] = code
+    units |= tr.units()
     units["embed.c"] = embed or _embed_source({}, [])
     exe.parent.mkdir(parents=True, exist_ok=True)
     if embed is None:
-        (exe.parent / "code.c").write_text(code)
+        (exe.parent / "code.c").write_text(tr.source())
     objs = compile_all(units, cflags)
     tmp = exe.with_name(f".{exe.name}.{os.getpid()}")       # ein laufendes Spiel nicht ueberschreiben
     subprocess.run([_tool("gcc", "clang"), *(["-s"] if embed else []), "-o", str(tmp), *map(str, objs),
@@ -206,7 +224,7 @@ def port(disks: list[Path], out: Path, inputs: list[Path], frames: int, play: bo
     exe = out / disks[0].stem.replace(" ", "_")
 
     def layers() -> list[recomp.Layer]:
-        return recomp.load_trace("".join(p.read_text() for p in sorted(learn.glob("*.txt"))))
+        return learned_layers(learn, log)
 
     build(exe, layers())
     found = profile_for(disks[0])

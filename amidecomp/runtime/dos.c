@@ -51,10 +51,10 @@ static u32 b32(const u8 *p) { return (u32)p[0] << 24 | p[1] << 16 | p[2] << 8 | 
 static int block(int k, u32 n, u8 *b) { return n < 1760 && disk_sector(k, n, b); }
 static int host_path(const char *key, char *out, int max) {
     char p[1000];
-    state_path(1, p, sizeof p);
-    char *e = strrchr(p, '/');
-    int n = snprintf(e + 1, sizeof p - (e + 1 - p), "dateien");
-    if (n < 0) return 0;
+    save_base(p, sizeof p);
+    size_t e = strlen(p);
+    if (e + 9 > sizeof p) return 0;
+    strcpy(p + e, "/dateien");
     mkdir_quiet(p);
     return snprintf(out, max, "%s/%s", p, key) < max;
 }

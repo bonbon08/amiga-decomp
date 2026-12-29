@@ -166,6 +166,8 @@ static u32 track_at(int n, int t, u32 *off, u16 *sync, u32 *len) {
     if (*off >= drive[n].size) return 0;
     return drive[n].size - *off < *len ? drive[n].size - *off : *len;
 }
+static u8 *untouched[DISKS];              /* Abbild vor dem ersten Schreiben */
+static void keep(int k) { if (!untouched[k] && (untouched[k] = malloc(DISK_MAX))) memcpy(untouched[k], disk[k].data, DISK_MAX); }
 /* Vom Spiel beschriebene Spuren. Sektoren stehen gleich im Abbild (nur im Speicher), eigene Formate bitgenau in over */
 static struct { u8 *bits; u32 n; } over[DISKS][TRACKS];
 static u8 changed[DISKS][TRACKS];
@@ -229,7 +231,9 @@ void disk_swap(int k) {                  /* Diskette k nach DF0; lag sie in eine
     for (int i = 1; i < 4 && i < n_disks - !!blank; i++) if (in_drive[i] == k) drive_load(i, old);
     drive_load(0, k);
 }
-static void disks_reset(void) { for (int i = 0; i < 4 && i < n_disks - !!blank; i++) if (in_drive[i] != i) drive_load(i, i); }
+static int order[4] = {0, 1, 2, 3};       /* welche Diskette beim Einschalten in welchem Laufwerk liegt */
+void disks_order(const char *s) { for (int i = 0; i < 4; i++) order[i] = s && s[i] > '0' && s[i] <= '0' + n_disks && (int)strlen(s) > i ? s[i] - '1' : i; }
+static void disks_reset(void) { for (int i = 0; i < 4 && i < n_disks - !!blank; i++) if (in_drive[i] != order[i]) drive_load(i, order[i]); }
 int disk_read(int n, u32 off, u8 *dst, u32 len) {
     if (n < 0 || n > 3 || !drive[n].data) return 0;
     while (len) {
@@ -254,8 +258,7 @@ int disk_sector(int k, u32 n, u8 *dst) {
    "AMISPUR1", Kennung des Abbilds, dann je Spur: Nummer, Bits (0: 11 Sektoren zu 512 Bytes), Daten */
 static void save_path(int k, char *out, int max) {
     char dir[1000];
-    state_path(1, dir, sizeof dir);
-    *strrchr(dir, '/') = 0;
+    save_base(dir, sizeof dir);
     snprintf(out, max, "%s/diskette%d.dat", dir, k + 1);
 }
 static int track_place(int k, int t, u32 *at) {     /* Spur mit AmigaDOS-Sektoren im Abbild? */
@@ -291,6 +294,7 @@ void disk_flush(void) {
 }
 static void disk_restore(void) {
     for (int k = 0; k < n_disks; k++) {
+        if (k == blank && k) keep(k);
         char path[1100], magic[8];
         u64 id;
         u32 head[2], at;
@@ -303,11 +307,22 @@ static void disk_restore(void) {
             u8 *buf = calloc(1, TRACK_MAX);
             if (!buf || fread(buf, head[1] ? (head[1] + 7) / 8 : 5632, 1, f) != 1) { free(buf); break; }
             if (head[1]) { free(over[k][t].bits); over[k][t].bits = buf; over[k][t].n = head[1]; changed[k][t] = 1; }
-            else { if (track_place(k, t, &at)) { memcpy(disk[k].data + at, buf, 5632); changed[k][t] = 1; } free(buf); }
+            else { if (track_place(k, t, &at)) { keep(k); memcpy(disk[k].data + at, buf, 5632); changed[k][t] = 1; } free(buf); }
         }
         fclose(f);
     }
     track_key = -1;
+}
+/* Disketten wie frisch eingelegt. apart 1: Vorfuehrung und Netzwerkspiel; Geschriebenes landet in einem Wegwerfordner */
+void disks_fresh(int apart) {
+    if (save_wait) disk_flush();
+    save_apart(apart);
+    for (int k = 0; k < n_disks; k++) {
+        if (untouched[k]) memcpy(disk[k].data, untouched[k], DISK_MAX);
+        for (int t = 0; t < TRACKS; t++) { free(over[k][t].bits); over[k][t].bits = 0; over[k][t].n = 0; changed[k][t] = 0; }
+    }
+    track_key = -1;
+    if (!apart) disk_restore();
 }
 int disk_written(void) {
     for (int k = 0; k < n_disks; k++) for (int t = 0; t < TRACKS; t++) if (changed[k][t]) return 1;
@@ -320,6 +335,7 @@ int disk_write(int n, u32 off, const u8 *src, u32 len) {
     for (; len; off += 512, src += 512, len -= 512) {
         u32 at, t = off / 5632;
         if (t >= TRACKS || !track_place(k, t, &at)) return 0;
+        keep(k);
         memcpy(disk[k].data + at + off % 5632, src, 512);
         free(over[k][t].bits); over[k][t].bits = 0; over[k][t].n = 0;
         touched(k, t);
@@ -1321,7 +1337,7 @@ void amiga_state(State *s) {
     }
 }
 void amiga_state_loaded(void) {
-    track_key = -1; afill = 0; feed_n = feed_put = 0; cpu_trace = 0;
+    track_key = -1; afill = 0; feed_n = feed_put = 0; cpu_trace = 0; loading = dark = 0;
     for (int c = 0; c < 128; c++) if (key_held[c]) key_event(c, 0);     /* beim Sichern gehaltene Tasten loslassen */
 }
 void amiga_frame(void) {
@@ -1344,13 +1360,12 @@ void amiga_frame(void) {
     dark = screen_dark() ? dark + 1 : 0;
     if (save_wait && !--save_wait) disk_flush();
     frame_count++;
+    if (frame_count % 10 == 0) trace_snapshot();
 }
 /* Das Spiel laedt gerade, ohne dass Ton laeuft: das Fenster darf vorspulen. Ebenso, wenn es bei schwarzem Bild still rechnet (Entpacken) */
 int amiga_loading(void) { return (loading && !(REG(DMACON) & 15)) || amiga_dark(); }
 int amiga_dark(void) { return dark > 25; }
 void amiga_boot(void) {
-    static int restored;
-    if (!restored++) disk_restore();
     profile_reset();
     memset(&cpu, 0, sizeof cpu);
     memset(ram, 0, RAM_SIZE);

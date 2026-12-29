@@ -236,16 +236,22 @@ class Literal(Base):
     def pcindex(self):
         return self.index(hex(self.pos))
 
+    def go(self) -> str:
+        """Sprung zum Ziel; eine zur Laufzeit veraenderte Sprungweite wird aus dem Speicher gelesen."""
+        if self.target is None:
+            return f"JUMP({self.addr + 2:#x} + (i16)R16({self.addr + 2:#x}))"
+        return f"GO({self.target:#x})"
+
     def branch(self, cond, size8):
-        t = self.target
         self.ends = cond is None
-        go = f"GO({t:#x})"
+        go = self.go()
         self.add(f"{go};" if cond is None else f"if ({cond}) {go};")
 
     def bsr(self, size8):
         self.ends = True
         self.pos = self.addr + (2 if size8 else 4)
-        self.add(f"CALL({self.target:#x}, {self.pos:#x});")
+        to = f"{self.addr + 2:#x} + (i16)R16({self.addr + 2:#x})" if self.target is None else hex(self.target)
+        self.add(f"CALL({to}, {self.pos:#x});")
 
     def jump(self, e):
         self.ends = True
@@ -615,7 +621,7 @@ def _g5(x, op):
                 x.add(f"if (!({CC[cc]})) {{ SET16({r}, {r} - 1); if ((u16){r} != 0xFFFF) c->pc = {b} + {d}; }}")
             else:
                 x.pos += 2
-                body = f"SET16({r}, {r} - 1); if ((u16){r} != 0xFFFF) GO({x.target:#x});"
+                body = f"SET16({r}, {r} - 1); if ((u16){r} != 0xFFFF) {x.go()};"
                 x.add(body if cc == 1 else f"if (!({CC[cc]})) {{ {body} }}")
             return
         _valid(mode, reg, "dm")

@@ -28,8 +28,43 @@ Tastatur und Controller frei belegen (zwei Tasten je Aktion, Belegung je Control
 Remaster-Optionen, Lautstärke und Tonausgabe wählen. Controller dürfen im Betrieb ein- und ausgesteckt werden. Gespeichert wird in
 `~/.config/amidecomp/einstellungen.txt`; die Bildoptionen dort gehen denen der Befehlszeile vor.
 
-Grenzen: Startet eine Diskette über AmigaDOS, übernimmt ein kleiner Nachbau (Dateien, Startdatei, Fenster- und Grafikaufrufe, soweit die getesteten Spiele sie brauchen). Workbench-Programme laufen nicht. OCS/PAL, 1 MB Chip-RAM, CPU-Zeit auf Rasterzeilen genau, keine Kollisionsregister, Schreiben auf
-Diskette wird nur quittiert.
+**Nur Tastatur:** „Rollen“ (Scroll Lock) oder die Menüzeile „Eingabe“ wechselt zwischen Tastatur + Controller, nur Tastatur (als Joystick; angesteckte
+Controller zählen nicht) und Amiga-Tastatur (alle Tasten gehen unverändert ans Spiel, als wäre kein Joystick da). „Richtungen steuern: Mauszeiger“ bewegt
+die Amiga-Maus mit Pfeiltasten oder Controller.
+
+**Mehrere Spieler:** Bis zu acht Controller. Ab zwei Controllern bekommt bei Spielen für zwei jeder seinen eigenen Anschluss, sonst steuern alle dieselbe Figur
+(reihum spielen). „Spieler gleichzeitig“ stellt 1 bis 4 fest ein, „Geräte verteilen“ ordnet jedes Gerät einem Spieler zu, auch eine zweite Tastaturbelegung
+(W A S D, Tab = Feuer). Spieler 3 und 4 sitzen am Vier-Spieler-Adapter des Druckeranschlusses; den muss das Spiel kennen, und mit keinem der getesteten Spiele
+wurde er bisher benutzt. Die Steuerung merkt sich das Programm je Spiel.
+
+Grenzen: Startet eine Diskette über AmigaDOS, übernimmt ein kleiner Nachbau (Dateien, Startdatei, Fenster- und Grafikaufrufe, soweit die getesteten Spiele sie brauchen). Workbench-Programme laufen nicht. OCS/PAL, 1 MB Chip-RAM, CPU-Zeit auf Rasterzeilen genau, keine Kollisionsregister.
+
+## Speichern auf Diskette
+
+Was ein Spiel auf Diskette schreibt (Spielstände, Bestenlisten), landet in `~/.local/share/amidecomp/<Kennung>/` und ist beim nächsten Start wieder da. Das
+Abbild selbst bleibt unverändert; wer den Ordner löscht, hat wieder die ursprüngliche Diskette. Verlangt ein Spiel eine eigene Spielstanddiskette, stellt
+das Profil eine leere bereit und legt sie im richtigen Moment ein.
+
+## Spielprofile
+
+`amidecomp/profiles/` enthält für jedes getestete Spiel eine Textdatei. `port`, `bundle` und `aga` wählen sie an der ersten Diskette (Zeile `disk`) selbst aus.
+Adressen und Bytes sind hexadezimal. Regeln mit Adressen gelten nur, solange der Prozessor in diesem Bereich arbeitet und dort genau diese Bytes liegen.
+
+| Zeile | Bedeutung |
+|---|---|
+| `name TEXT`, `info TEXT` | Fenstertitel; Bedienhinweis nach dem Start |
+| `disk KENNUNG` | Diskette, zu der das Profil gehört (mehrfach möglich); so heißt auch der Ordner mit den Spielständen |
+| `input joystick\|mouse\|keys`, `port 1\|2`, `players N` | Vorgaben der Steuerung |
+| `hint VON BIS BYTES TEXT` | Hinweis einblenden |
+| `press VON BIS BYTES maus\|maus2\|feuer\|leer\|return\|escape BILDER` | nach so vielen Bildern von selbst drücken |
+| `insert VON BIS BYTES DISKETTE [BILDER]` | Diskette von selbst einlegen |
+| `blankdisk`, `borrow VON BIS BYTES DISKETTE` | leere Diskette anhängen; Diskette nur so lange einlegen, wie das Spiel in diesem Bereich ist |
+| `savedisk NAME` | Spielstanddiskette für Spiele, die über AmigaDOS speichern |
+| `type TEXT` | Frage in der AmigaDOS-Konsole beantworten (je Zeile eine) |
+| `nodisks` | niemand muss Disketten wechseln: Zeile im Menü entfällt |
+| `nowide TEXT` | warum es kein Breitbild gibt |
+
+Die Zeilen für Breitbild stehen unter [Remaster-Optionen](REMASTER.md).
 
 ## Mehrere Disketten und Originale
 
@@ -52,12 +87,11 @@ Joystick-Bits: 1 hoch, 2 runter, 4 links, 8 rechts, 16 Feuer, 32 zweiter Knopf; 
 ## Alles in einer Datei
 
 ```sh
-amidecomp bundle spiel.adf --learned out/port -o spiel \
-    --profile amidecomp/profiles/turrican2.txt --options='--wide --smooth-sky --hd 4 --smooth'
+amidecomp bundle spiel.adf --learned out/port -o spiel --options='--wide --smooth-sky --hd 4 --smooth'
 ./spiel                    # braucht weder Diskette noch Profil noch installiertes SDL
 ```
 
-`--learned` ist der Ausgabeordner von `amidecomp port`. Mit `--pack pack.bin` kommt ein Grafikpaket dazu. SDL wird beim
+`--learned` ist der Ausgabeordner von `amidecomp port`. Ein eigenes Profil gibt man mit `--profile DATEI` an. Mit `--pack pack.bin` kommt ein Grafikpaket dazu. SDL wird beim
 ersten Mal geladen (feste Prüfsumme) und statisch gebaut, dafür ist `cmake` nötig. Eigene Optionen beim Start ergänzen
 oder überstimmen die eingebauten. Die Datei läuft auf Linux-Systemen, deren glibc mindestens so neu ist wie die des
 Baurechners. Sie enthält das Spiel selbst und darf deshalb nicht weitergegeben werden.

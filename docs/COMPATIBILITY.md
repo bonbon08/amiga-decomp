@@ -12,15 +12,15 @@ Blenden und Ladezeiten können sich gegenüber dem Interpreter um einige Bilder 
 | Turrican 2 AGA 1.20 | 3 ADF | läuft, alle fünf Welten | nein, nur Interpreter |
 | Lotus Esprit Turbo Challenge | Original (SCP) | läuft bis ins Rennen | ja, geprüft |
 | Lotus Turbo Challenge 2 | ADF | läuft bis ins Rennen | ja, geprüft |
-| Lotus 3 | 2 ADF | läuft bis ins Rennen. Diskette 2 im F12-Menü einlegen | ja, geprüft |
+| Lotus 3 | 2 ADF | läuft nach der Frage nach einem Wort im Handbuch bis ins Rennen; Diskette 2 kommt von selbst | ja, geprüft |
 | Pinball Dreams | 2 ADF | läuft bis an den Tisch | ja, geprüft |
 | Pinball Fantasies | 3 ADF | läuft bis an den Tisch, lädt so langsam wie das Original | ja, geprüft |
 | Lemmings | Original (2 SCP) | läuft bis in den Level, Kopierschutz (Copylock) wird mit nachgebildet | ja, geprüft |
-| Lemmings 2 | Original (3 SCP) | läuft bis in den Level | ja, geprüft |
-| Dune | 3 ADF | Vorspann, danach die Frage nach einer Seite im Handbuch; weiter nicht geprüft | ja, geprüft |
-| Dune II | 5 ADF | läuft bis aufs Schlachtfeld | ja, geprüft |
+| Lemmings 2 | Original (3 SCP) | läuft bis in den Level; Speichern und Laden geprüft | ja, geprüft |
+| Dune | 3 ADF | Vorspann, danach die Frage nach einer Seite im Handbuch; weiter nicht geprüft, auch das Speichern nicht | ja, geprüft |
+| Dune II | 5 ADF | läuft bis aufs Schlachtfeld; Speichern und Laden geprüft | ja, geprüft |
 | Formula 1 Grand Prix (Tynesoft) | ADF | läuft bis ins Rennen | ja, geprüft |
-| Bubble Bobble | ADF | läuft, zwei Runden gesehen. F1 ist Pause | ja, geprüft |
+| Bubble Bobble | ADF | läuft, auch zu zweit. Vorspann geht von selbst weiter. F1 ist Pause | ja, geprüft |
 
 ## Was zu erwarten ist
 
@@ -29,4 +29,5 @@ Blenden und Ladezeiten können sich gegenüber dem Interpreter um einige Bilder 
   („nicht nachgebildet“).
 - **Kopierschutz auf der Diskette** braucht ein Abbild des Originals (SCP), das `amidecomp flux` umwandelt. Geprüft ist nur der von Lemmings.
 - **Läuft nicht:** Workbench-Programme und Spiele, die eine Festplatte brauchen.
-- Speichern auf Diskette wird nur quittiert. Kollisionsregister fehlen.
+- Speichern auf Diskette bleibt erhalten (siehe [Spiele nach C übersetzen](GAMES.md)). Kollisionsregister fehlen.
+- Abfragen aus dem Handbuch bleiben bestehen; sie werden nicht umgangen.

@@ -56,6 +56,8 @@ void disk_flush(void);                       /* Geschriebenes sofort ablegen */
 int disk_written(void);                      /* hat das Spiel je geschrieben? */
 extern int save_failed;                      /* Ablegen ging schief */
 int amiga_loading(void);
+int amiga_dark(void);
+extern int skipping;
 int disk_sector(int k, u32 n, u8 *dst);      /* Sektor n der Diskette k, gleich in welchem Laufwerk */
 int disk_in_drive(int n);                    /* -1: leer */
 void irq_raise(int bit);

@@ -27,7 +27,8 @@ Die Laufzeit verfolgt durch jeden Blit, aus welcher Quellgrafik ein Pixel stammt
 ohne Wissen über das Spiel, solange es mit dem Blitter zeichnet; Masken, Überdeckung und Farbblenden bleiben
 erhalten. Hardware-Sprites (in Turrican II die Spielfigur) und mit der CPU Gezeichnetes werden nicht ersetzt.
 
-Breitbild braucht eine Profildatei mit den Adressen der Kachelkarte (`hint` darin blendet einen Bedienhinweis ein).
+Breitbild braucht eine Profildatei mit den Adressen der Kachelkarte; bisher gibt es sie nur für Turrican II. Bei den anderen getesteten Spielen nennt das
+Menü den Grund. Alle übrigen Zeilen eines Profils stehen unter [Spielprofile](GAMES.md#spielprofile).
 Das Originalspiel zeichnet Gegner nur im alten Bildausschnitt und lässt sie erst an dessen Rand entstehen. Das Profil
 gleicht das aus:
 

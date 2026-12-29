@@ -12,15 +12,15 @@ results of the calculations; fades and loading times can shift by a few frames c
 | Turrican 2 AGA 1.20 | 3 ADF | runs, all five worlds | no, interpreter only |
 | Lotus Esprit Turbo Challenge | original (SCP) | runs, race reached | yes, verified |
 | Lotus Turbo Challenge 2 | ADF | runs, race reached | yes, verified |
-| Lotus 3 | 2 ADF | runs, race reached. Insert disk 2 in the F12 menu | yes, verified |
+| Lotus 3 | 2 ADF | runs, race reached after the question about a word in the manual; disk 2 is inserted automatically | yes, verified |
 | Pinball Dreams | 2 ADF | runs, table reached | yes, verified |
 | Pinball Fantasies | 3 ADF | runs, table reached, loads as slowly as the original | yes, verified |
 | Lemmings | original (2 SCP) | runs, level reached; the copy protection (Copylock) is emulated as well | yes, verified |
-| Lemmings 2 | original (3 SCP) | runs, level reached | yes, verified |
-| Dune | 3 ADF | intro, then the question about a page in the manual; not checked beyond that | yes, verified |
-| Dune II | 5 ADF | runs, battlefield reached | yes, verified |
+| Lemmings 2 | original (3 SCP) | runs, level reached; saving and loading checked | yes, verified |
+| Dune | 3 ADF | intro, then the question about a page in the manual; not checked beyond that, nor is saving | yes, verified |
+| Dune II | 5 ADF | runs, battlefield reached; saving and loading checked | yes, verified |
 | Formula 1 Grand Prix (Tynesoft) | ADF | runs, race reached | yes, verified |
-| Bubble Bobble | ADF | runs, two rounds seen. F1 is pause | yes, verified |
+| Bubble Bobble | ADF | runs, also with two players. The intro continues by itself. F1 is pause | yes, verified |
 
 ## What to expect
 
@@ -29,4 +29,5 @@ results of the calculations; fades and loading times can shift by a few frames c
   ("nicht nachgebildet").
 - **Copy protection on the disk** needs an image of the original (SCP), converted with `amidecomp flux`. Only the one used by Lemmings is checked.
 - **Does not run:** Workbench programs and games that need a hard disk.
-- Saving to disk is only acknowledged. Collision registers are missing.
+- Saving to disk is kept (see [Translating games to C](GAMES.en.md)). Collision registers are missing.
+- Questions about the manual remain; they are not bypassed.

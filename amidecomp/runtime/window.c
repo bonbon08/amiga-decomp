@@ -128,7 +128,9 @@ int window_main(const char *disk, int scale) {
         if (!menu_open || step || !t) {       /* im Menue steht das Spiel still */
             amiga_frame();
             /* Laden ohne Ton: vorspulen, solange es in dieses Bild passt */
+            skipping = 1;
             for (u64 t0 = SDL_GetTicks64(); !step && amiga_loading() && SDL_GetTicks64() - t0 < 12;) { static i16 skip[8192][2]; audio_take(skip[0], 8192); amiga_frame(); }
+            skipping = 0;
             if (save_failed) { save_failed = 0; snprintf(toast, sizeof toast, "Speichern auf Diskette ging nicht: Ordner nicht beschreibbar"); toast_left = 200; }
             if (crashed && ++crashed > 100) amiga_boot();
             audio_frame(menu_open);
@@ -148,6 +150,7 @@ int window_main(const char *disk, int scale) {
         if (menu_open) menu_draw(r);
         else if (toast_left) { toast_left--; ui_banner(r, toast); }
         else if (profile_hint()) ui_banner(r, profile_hint());
+        else if (amiga_dark() && shown > 150) ui_banner(r, "Lädt ...");
         else if (shown < 500 && *game.info) ui_banner(r, game.info);
         else if (shown < 400) ui_banner(r, "Pfeile: bewegen · Strg oder Enter: Feuer · Leertaste · F5/F9: Stand sichern/laden · F11: Vollbild · F12: Einstellungen");
         SDL_RenderPresent(r);

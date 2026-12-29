@@ -27,7 +27,8 @@ The runtime tracks through every blit which source graphic a pixel came from. Pa
 of the game, as long as it draws with the blitter; masks, overlap and colour fades are preserved. Hardware sprites
 (the player character in Turrican II) and anything drawn by the CPU are not replaced.
 
-Widescreen needs a profile file with the addresses of the tile map (`hint` in it shows an on-screen control hint).
+Widescreen needs a profile file with the addresses of the tile map; so far only Turrican II has one. For the other tested games the menu gives the
+reason. All other profile lines are described under [Game profiles](GAMES.en.md#game-profiles).
 The original game only draws enemies inside the old picture area and only spawns them at its edge. The profile
 compensates for that:
 

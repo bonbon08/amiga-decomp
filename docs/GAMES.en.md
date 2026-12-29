@@ -29,8 +29,44 @@ aspect ratio, full screen, remaster options, volume and audio output. Controller
 running. Settings are stored in `~/.config/amidecomp/einstellungen.txt`; the picture options there take precedence over
 the command line.
 
+**Keyboard only:** Scroll Lock or the menu row "Eingabe" switches between keyboard + controller, keyboard only (as a joystick; connected controllers are
+ignored) and Amiga keyboard (all keys go to the game unchanged, as if no joystick were present). "Richtungen steuern: Mauszeiger" moves the Amiga mouse with
+the arrow keys or a controller.
+
+**Several players:** up to eight controllers. From two controllers on, games for two give each player their own port; otherwise all of them control the same
+character (taking turns). "Spieler gleichzeitig" fixes the number at 1 to 4, "Geräte verteilen" assigns each device to a player, including a second keyboard
+layout (W A S D, Tab = fire). Players 3 and 4 use the four-player adapter on the printer port; the game has to support it, and none of the tested games has
+used it so far. The controls are remembered per game.
+
 Limits: if a disk boots through AmigaDOS, a small recreation takes over (files, startup script, window and graphics calls as far as the tested games need them). Workbench programs do not run. OCS/PAL, 1 MB chip RAM, CPU timing accurate to raster lines,
-no collision registers. Disk writes are only acknowledged, not stored.
+no collision registers.
+
+## Saving to disk
+
+Whatever a game writes to disk (saved games, high scores) goes to `~/.local/share/amidecomp/<id>/` and is there again at the next start. The image itself is
+never changed; delete the folder to get the original disk back. If a game insists on a separate save disk, its profile provides an empty one and inserts it
+at the right moment.
+
+## Game profiles
+
+`amidecomp/profiles/` holds a text file for every tested game. `port`, `bundle` and `aga` pick it by the first disk (line `disk`). Addresses and bytes are
+hexadecimal. Rules with addresses only apply while the processor is working in that range and exactly those bytes are there.
+
+| Line | Meaning |
+|---|---|
+| `name TEXT`, `info TEXT` | window title; control hint after the start |
+| `disk ID` | disk this profile belongs to (may be repeated); also the name of the folder with the saved games |
+| `input joystick\|mouse\|keys`, `port 1\|2`, `players N` | default controls |
+| `hint FROM TO BYTES TEXT` | show a hint |
+| `press FROM TO BYTES maus\|maus2\|feuer\|leer\|return\|escape FRAMES` | press mouse button 1/2, fire, space, return or escape after that many frames |
+| `insert FROM TO BYTES DISK [FRAMES]` | insert a disk automatically |
+| `blankdisk`, `borrow FROM TO BYTES DISK` | add an empty disk; insert a disk only while the game is in that range |
+| `savedisk NAME` | save disk for games that save through AmigaDOS |
+| `type TEXT` | answer a question in the AmigaDOS console (one per line) |
+| `nodisks` | nobody has to swap disks: removes the menu row |
+| `nowide TEXT` | why there is no widescreen |
+
+The lines for widescreen are described under [Remaster options](REMASTER.en.md).
 
 ## Several disks and originals
 
@@ -53,12 +89,11 @@ Joystick bits: 1 up, 2 down, 4 left, 8 right, 16 fire, 32 second button; `joy0` 
 ## Everything in one file
 
 ```sh
-amidecomp bundle game.adf --learned out/port -o game \
-    --profile amidecomp/profiles/turrican2.txt --options='--wide --smooth-sky --hd 4 --smooth'
+amidecomp bundle game.adf --learned out/port -o game --options='--wide --smooth-sky --hd 4 --smooth'
 ./game                     # needs no disk, no profile and no installed SDL
 ```
 
-`--learned` is the output folder of `amidecomp port`. `--pack pack.bin` adds a graphics pack. SDL is downloaded the first time
+`--learned` is the output folder of `amidecomp port`. Use `--profile FILE` for a profile of your own. `--pack pack.bin` adds a graphics pack. SDL is downloaded the first time
 (fixed checksum) and built statically, which requires `cmake`. Options given at start add to or override the built-in ones. The
 file runs on Linux systems whose glibc is at least as new as that of the build machine. It contains the game itself and must
 therefore not be passed on.

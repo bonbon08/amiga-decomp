@@ -131,6 +131,13 @@ static u32 track_len = TRACK_BYTES;
 static u32 raw_bits;                     /* Laenge einer bitgenauen Spur, sonst 0 */
 static u32 raw_seen, raw_shift, raw_count, raw_byte;      /* DSKBYTR: bis hierhin gelesen, Schieberegister */
 static int track_key = -1;
+int skipping;                            /* das Fenster spult gerade vor */
+static int dark;                         /* so viele Bilder schwarz und still */
+static int screen_dark(void) {
+    if (REG(DMACON) & 15) return 0;
+    for (int y = 0; y < FB_H; y++) for (int x = 0; x < FB_W; x++) if (framebuffer[y][x] & 0xF0F0F0) return 0;
+    return 1;
+}
 static int loading;                      /* Bilder seit der letzten Uebertragung, abwaerts gezaehlt */
 int save_failed;
 static u64 disk_id;
@@ -1331,14 +1338,16 @@ void amiga_frame(void) {
     }
     vpos = 0;
     if (!raw_bits || !dens_n) if (frame_count % 10 == 0) for (int i = 0; i < 4; i++) if (drive[i].motor) cia_irq(1, 4);
-    if (rm_scale) rm_frame();
+    if (rm_scale && !(skipping && dark && !rm_wide)) rm_frame();
     if (dos_on) dos_picture();
     if (loading) loading--;
+    dark = screen_dark() ? dark + 1 : 0;
     if (save_wait && !--save_wait) disk_flush();
     frame_count++;
 }
-/* Das Spiel laedt gerade, ohne dass Ton laeuft: das Fenster darf vorspulen */
-int amiga_loading(void) { return loading && !(REG(DMACON) & 15); }
+/* Das Spiel laedt gerade, ohne dass Ton laeuft: das Fenster darf vorspulen. Ebenso, wenn es bei schwarzem Bild still rechnet (Entpacken) */
+int amiga_loading(void) { return (loading && !(REG(DMACON) & 15)) || amiga_dark(); }
+int amiga_dark(void) { return dark > 25; }
 void amiga_boot(void) {
     static int restored;
     if (!restored++) disk_restore();

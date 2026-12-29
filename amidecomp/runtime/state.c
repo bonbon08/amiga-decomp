@@ -10,7 +10,7 @@
 #include "remaster.h"
 #include "state.h"
 
-#define VERSION (1u | (u32)dos_on << 8)          /* mit AmigaDOS-Ersatz ist der Zustand laenger */
+#define VERSION (1u | (u32)dos_on << 8 | (u32)(dos_on ? dos_more : 0) << 9)          /* mit AmigaDOS-Ersatz ist der Zustand laenger */
 typedef struct { char magic[8]; u32 version, size; u64 disk, patches, check; } Head;
 
 void st(State *s, void *p, size_t n) {
@@ -62,18 +62,18 @@ const char *state_save(const char *path) {
 const char *state_unpack(const u8 *data, size_t n) {
     Head h;
     State s = {ST_SIZE};
-    int dos_was = dos_on;
+    int dos_was = dos_on, more_was = dos_more;
     const char *err = 0;
     if (n < sizeof h || memcmp(data, "AMISTAND", 8)) return "Kein Speicherstand";
     memcpy(&h, data, sizeof h);
-    dos_on = h.version >> 8 & 1;
+    dos_on = h.version >> 8 & 1; dos_more = h.version >> 9 & 3;
     size_t want = all(&s);
     s.buf = (u8 *)data + sizeof h;
     if (h.version != VERSION || h.size != want) err = "Von einer anderen Programmversion";
     else if (h.disk != disk_hash()) err = "Gehört zu einer anderen Diskette";
     else if (n < sizeof h + want || fnv(s.buf, want, FNV) != h.check) err = "Datei ist beschädigt";
     else if (h.patches != rm_patch_hash() && rm_state_patched(s.buf + want)) err = "Mit einem anderen Profil gespeichert";
-    if (err) { dos_on = dos_was; return err; }
+    if (err) { dos_on = dos_was; dos_more = more_was; return err; }
     s.mode = ST_LOAD;
     all(&s);
     crashed = 0;

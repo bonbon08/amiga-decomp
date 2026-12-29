@@ -90,6 +90,18 @@ static void vectors(u32 base, u32 rom) {
 /* Copperliste des leeren Systembilds: setzt wie die echte in jedem Bild Zeilenversatz und Feinverschiebung zurueck.
    Manche Entpacker flackern mit diesen Registern und lassen irgendeinen Wert darin stehen */
 void hle_copper(u32 at) { W32(at, 0x01080000); W32(at + 4, 0x010A0000); W32(at + 8, 0x01020000); W32(at + 12, 0xFFFFFFFE); }
+/* MemList: manche Lader suchen sich ihren Speicher anhand der Liste selbst */
+static void mem_list(void) {
+    static const char *names[] = {"expansion memory", "chip memory"};
+    u32 list = EXEC + 0x142, at = EXEC + 0x280, prev = list, low[] = {FAST_AT, 0x400}, high[] = {RAM_SIZE, FAST_AT};
+    for (int i = 0; i < 2; i++, at += 64) {
+        W32(prev, at); W32(at + 4, prev); W8(at + 8, 10); W8(at + 9, i ? 0xF6 : 0); W32(at + 10, at + 32);
+        W16(at + 14, i ? 3 : 5); W32(at + 20, low[i]); W32(at + 24, high[i]); W32(at + 28, high[i] - low[i]);
+        for (int k = 0; names[i][k]; k++) W8(at + 32 + k, names[i][k]);
+        prev = at;
+    }
+    W32(prev, list + 4); W32(list + 4, 0); W32(list + 8, prev);
+}
 void hle_boot(void) {
     heap[0].low = 0x80000; heap[0].high = 0xFF000;
     heap[1].low = BOOT_STACK; heap[1].high = 0x6FF00;
@@ -109,6 +121,7 @@ void hle_boot(void) {
     hle_copper(0x420);
     W8(EXEC + 0x212, 50); W8(EXEC + 0x213, 50);
     if (AGA) { W32(EXEC + 0x3E, CHIP_SIZE); W32(EXEC + 0x4E, RAM_SIZE); W16(EXEC + 0x128, 3); W8(FAKE + 0xEC, 15); W16(EXEC + 0x14, 39); W16(FAKE + 0x14, 39); }
+    mem_list();
     if (!disk_read(0, 0, ram + BOOT, 1024)) { fprintf(stderr, "Keine Diskette\n"); return; }
     if (memcmp(ram + BOOT, "DOS", 3)) fprintf(stderr, "Diskette ist nicht bootfaehig\n");
     recomp_flush();
@@ -180,7 +193,7 @@ int hle_call(Cpu *c) {
         u32 res;
         int how = lib ? dos_call(c, lib, off, id, &res) : dos_exec(c, off, id, &res);
         if (how == 2) return 1;
-        if (how) { d[0] = res; c->pc = R32(a[7]); a[7] += 4; return 1; }
+        if (how) { d[0] = res; c->z = !res; c->n = res >> 31; c->pc = R32(a[7]); a[7] += 4; return 1; }
     }
     if (!lib && off == 30) {                    /* Supervisor(a5) */
         u16 sr = c->s << 13 | c->imask << 8;
@@ -232,6 +245,7 @@ int hle_call(Cpu *c) {
 #endif
         case 294: r = a[1] ? 0 : 0x2600; break; /* FindTask: nur der eigene Task */
         case 414: case 288: break;                        /* RemTask */
+        case 354: case 360: r = d[0]; break;              /* AddPort, RemPort: Auftraege sind sofort fertig */
         case 408: case 552: case 498: r = FAKE; break;
         case 444: W32(a[1] + 0x14, FAKE); break;
         case 456: case 462: case 474: r = do_io(a[1]); break;
@@ -243,7 +257,7 @@ int hle_call(Cpu *c) {
 unknown:
         if (n < 512 && !warned[lib * 512 + n]) { warned[lib * 512 + n] = 1; fprintf(stderr, "%s -%d nicht nachgebildet, liefert 0 (von %x)\n", lib == 2 ? "dos" : lib == 3 ? "graphics" : lib == 4 ? "intuition" : lib ? "Bibliothek" : "exec", off, R32(a[7])); }
     }
-    d[0] = r;
+    d[0] = r; c->z = !r; c->n = r >> 31;            /* viele Aufrufer fragen gleich die Flags ab */
     c->pc = R32(a[7]); a[7] += 4;
     return 1;
 }

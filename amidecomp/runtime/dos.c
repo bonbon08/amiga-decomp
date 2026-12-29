@@ -1,5 +1,5 @@
 /* Kleines AmigaDOS: startet Programme von Disketten, deren Bootblock die dos.library verlangt.
- * Nachgebildet ist, was Spiele brauchen: ein Prozess, Startskript, Dateien, Listen, Ports, Interrupts. Kein ROM noetig.
+ * Nachgebildet ist, was Spiele brauchen: Prozesse, Startskript, Dateien, Listen, Ports, Interrupts. Kein ROM noetig.
  * Geschriebene Dateien landen neben den Speicherstaenden auf dem Rechner und verdecken die der Diskette. */
 #include <ctype.h>
 #include <dirent.h>
@@ -40,8 +40,21 @@ static struct {
     i32 con_x, con_y, con_n, con_esc, con_wait;
 } D;
 
+/* Weitere Prozesse und Tasks. Nummer 0 ist das Startskript mit seinem Programm; was hier je Prozess steht,
+   liegt fuer den laufenden in D und im Prozessor. dos_more: nur dann gehoert T zum Speicherstand */
+#define TASKS 12
+int dos_more;
+static struct {                              /* gilt bei dos_more & 1 */
+    struct { Cpu cpu; u32 proc, cur, until, sig, seg, stack, stack_size; i32 err, used, wait, forbid, child; } t[TASKS];
+    i32 me, slice;
+} T;
+
+static void gui_state(State *s);
+static void gui_clear(void);
 void dos_state(State *s) {
     ST(s, dos_on); ST(s, D);
+    if (dos_more & 1) ST(s, T);
+    gui_state(s);
     if (s->mode == ST_LOAD) mouse_x = D.mouse_was, mouse_y = D.mouse_was >> 8;      /* sonst springt der Zeiger */
 }
 
@@ -259,7 +272,7 @@ static int open_file(const char *name, u32 cur, int fresh) {
     if (i == FILES) { D.err = 103; return -1; }
     memset(&D.fh[i], 0, sizeof D.fh[i]);
     if (!strncasecmp(name, "con:", 4) || !strncasecmp(name, "raw:", 4) || !strncasecmp(name, "nil:", 4) || *name == '*') {
-        D.fh[i].used = 2;
+        D.fh[i].used = strncasecmp(name, "raw:", 4) ? 2 : 3;
         return i;
     }
     Node n;
@@ -341,29 +354,72 @@ static u32 find_name(u32 l, const char *name) {
     for (u32 n = R32(l); n && R32(n); n = R32(n)) if (R32(n + 10)) { str_at(R32(n + 10), b, sizeof b); if (!strcmp(b, name)) return n; }
     return 0;
 }
-static void signal_task(u32 mask) { W32(D.proc + 0x1A, R32(D.proc + 0x1A) | mask); }
+static void wake(void) { for (int i = 0; i < TASKS; i++) T.t[i].wait = 0; }
+static int task_of(u32 proc) {               /* unbekannt: der laufende */
+    if (dos_more & 1 && proc && proc != D.proc) for (int i = 0; i < TASKS; i++) if (i != T.me && T.t[i].used && T.t[i].proc == proc) return i;
+    return T.me;
+}
+static void signal_task(u32 task, u32 mask) {
+    int i = task_of(task);
+    u32 p = i == T.me ? D.proc : T.t[i].proc;
+    W32(p + 0x1A, R32(p + 0x1A) | mask);
+    wake();
+}
+static void task_switch(Cpu *c, int to) {
+    if (to == T.me) return;
+    i32 cyc = c->cyc, debt = c->debt;
+    T.t[T.me].cpu = *c; T.t[T.me].proc = D.proc; T.t[T.me].cur = D.cur; T.t[T.me].until = D.until; T.t[T.me].err = D.err; T.t[T.me].sig = D.sig_alloc;
+    T.t[T.me].cpu.stopped = 0;
+    u32 ssp = c->ssp;
+    *c = T.t[to].cpu; c->ssp = ssp; c->cyc = cyc; c->debt = debt;
+    D.proc = T.t[to].proc; D.cur = T.t[to].cur; D.until = T.t[to].until; D.err = T.t[to].err; D.sig_alloc = T.t[to].sig;
+    T.me = to;
+    W32(EXEC + 0x114, D.proc);
+}
+/* Naechster Bereiter mit dem hoechsten Rang; turn: gleichrangige kommen vor dem laufenden dran */
+static int task_next(int turn) {
+    int best = -1, rank = -999;
+    for (int k = turn ? 1 : 0; k < TASKS + turn; k++) {
+        int i = (T.me + k) % TASKS, pri = (i8)R8((i == T.me ? D.proc : T.t[i].proc) + 9);
+        if (T.t[i].used && !T.t[i].wait && pri > rank) { best = i; rank = pri; }
+    }
+    return best;
+}
+static void task_turn(Cpu *c) {              /* nach Interrupts und Signalen */
+    if (!(dos_more & 1) || c->s || D.n_irq || T.t[T.me].forbid) return;
+    int to = task_next(T.slice);
+    T.slice = 0;
+    if (to >= 0) task_switch(c, to);
+}
 static void put_msg(u32 port, u32 msg) {
     W8(msg + 8, 5);
     insert(R32(port + 0x1C), msg);
-    if (!(R8(port + 14) & 3)) signal_task(1u << (R8(port + 15) & 31));
+    if (!(R8(port + 14) & 3)) signal_task(R32(port + 16), 1u << (R8(port + 15) & 31));
 }
-static void reply(u32 msg) { u32 p = R32(msg + 14); if (p) { put_msg(p, msg); W8(msg + 8, 7); } }
+static void reply(u32 msg) { u32 p = R32(msg + 14); if (p) { put_msg(p, msg); W8(msg + 8, 7); } wake(); }
 
 /* -- Programme laden --------------------------------------------------- */
-static u32 load_seg(const char *name, u32 cur) {
-    int f = open_file(name, cur, 0);
-    if (f < 0 || D.fh[f].used != 1) return 0;
-    u32 size = D.fh[f].size, first = 0, n = 0;
+/* over: Tabelle eines Overlay-Programms; dann kommt ein weiterer Teil ab der Lesestelle der Datei f */
+static u32 load_hunks(const char *name, int f, u32 over) {
+    u32 size = D.fh[f].size, first = 0, n = 0, root = 0, table = 0;
     u8 *b = calloc(size + 16, 1), *p = b, *end = b + size;
     u32 hunk[256], len[256];
-    file_read(f, b, size); D.fh[f].used = 0;
+    u32 start = D.fh[f].pos;
+    size = file_read(f, b, size); end = b + size;
+    if (!over) D.fh[f].used = 0;
 #define NEXT (p + 4 <= end ? (p += 4, b32(p - 4)) : 0)
     if (NEXT != 0x3F3) goto bad;
     for (u32 l; (l = NEXT);) p += l * 4;
-    n = NEXT; first = NEXT; NEXT;
-    if (!n || n > 256 || first) { n = 0; goto bad; }
-    for (u32 i = 0; i < n; i++) hunk[i] = 0;
-    for (u32 i = 0; i < n; i++) {
+    n = NEXT; first = NEXT; root = NEXT;
+    if (over && n) {
+        if (n > 256 || first > root || root >= n) { n = 0; goto bad; }
+        for (u32 i = 0; i < first; i++) hunk[i] = R32(over + i * 4) * 4 - 4;
+        n = root + 1;
+    }
+    if (!n || n > 256 || (first && !over)) { n = 0; goto bad; }
+    table = n; n = root + 1 < n ? root + 1 : n;                /* mit Overlays steht hier die ganze Tabelle, geladen wird der feste Teil */
+    for (u32 i = first; i < n; i++) hunk[i] = 0;
+    for (u32 i = first; i < n; i++) {
         u32 s = NEXT, type = s >> 30 == 1 ? 2 : s >> 30 == 2 ? 4 : 0;
         if (s >> 30 == 3) NEXT;
         len[i] = (s & 0x3FFFFFFF) * 4;
@@ -371,10 +427,14 @@ static u32 load_seg(const char *name, u32 cur) {
         if (!hunk[i]) { D.err = 103; goto bad; }
         W32(hunk[i], len[i] + 8);
     }
-    for (u32 i = 0; i < n; i++) W32(hunk[i] + 4, i + 1 < n ? (hunk[i + 1] + 4) >> 2 : 0);
-    for (u32 i = 0, l; i < n && p < end;) {
+    for (u32 i = first; i < n; i++) W32(hunk[i] + 4, i + 1 < n ? (hunk[i + 1] + 4) >> 2 : 0);
+    int full = 0;                                /* gepackte Programme lassen das Ende-Zeichen zwischen den Teilen weg */
+    for (u32 i = first, l; i < n && p < end;) {
+        u32 kind = NEXT & 0x3FFFFFFF;
+        if (kind >= 0x3E9 && kind <= 0x3EB && full++) { if (++i == n) goto bad; }
+        if (kind == 0x3F2) full = 0;
         u32 at = hunk[i] + 8;
-        switch (NEXT & 0x3FFFFFFF) {
+        switch (kind) {
         case 0x3E9: case 0x3EA:
             l = NEXT * 4;
             if (l > len[i] || p + l > end) goto bad;
@@ -395,19 +455,36 @@ static u32 load_seg(const char *name, u32 cur) {
             break; }
         case 0x3F0: while ((l = NEXT)) p += (l & 0xFFFFFF) * 4 + 4; break;
         case 0x3F1: l = NEXT; p += l * 4; break;
-        case 0x3F2: i++; break;
+        case 0x3F2:
+            if (++i == n && over) D.fh[f].pos = start + (p - b);
+            else if (i == n && p + 8 <= end && b32(p) == 0x3F5) {      /* Overlay: das Programm liest den Rest selbst aus der offenen Datei */
+                u32 l0 = b32(p + 4) + 1, tab = get(l0 * 4 + 4, 0), h = get(48, 0);
+                if (!tab || !h || l0 > (u32)(end - p - 8) / 4 || len[0] < 24) goto bad;
+                memcpy(ram + tab, p + 8, l0 * 4);
+                D.fh[f].used = 1; D.fh[f].pos = p + 8 + l0 * 4 - b; W32(h + 0x24, f + 1);
+                W32(hunk[0] + 16, h >> 2); W32(hunk[0] + 20, tab);
+                u32 all = get(table * 4 + 8, 0) + 4;                /* Tabelle aller Teile fuer den Nachlader im Programm */
+                for (u32 k = 0; k < n; k++) W32(all + k * 4, (hunk[k] + 4) >> 2);
+                W32(all - 4, 0); W32(hunk[0] + 24, all >> 2);
+            }
+            break;
         default: goto bad;
         }
     }
     free(b);
     recomp_flush();
-    if (verbose) for (u32 i = 0; i < n; i++) fprintf(stderr, "[dos] %s Hunk %u: %x, %x Bytes\n", name, i, hunk[i] + 8, len[i]);
-    return (hunk[0] + 4) >> 2;
+    if (over) for (u32 i = first; i < n; i++) W32(over + i * 4, (hunk[i] + 4) >> 2);
+    if (verbose) for (u32 i = first; i < n; i++) fprintf(stderr, "[dos] %s Hunk %u: %x, %x Bytes\n", name, i, hunk[i] + 8, len[i]);
+    return (hunk[first] + 4) >> 2;
 bad:
-    for (u32 i = 0; i < n; i++) if (hunk[i]) gap_free(hunk[i], len[i] + 8);
+    for (u32 i = first; i < n; i++) if (hunk[i]) gap_free(hunk[i], len[i] + 8);
     free(b);
     D.err = D.err ? D.err : 121;
     return 0;
+}
+static u32 load_seg(const char *name, u32 cur) {
+    int f = open_file(name, cur, 0);
+    return f < 0 || D.fh[f].used != 1 ? 0 : load_hunks(name, f, 0);
 }
 static void unload_seg(u32 seg) {
     while (seg) { u32 a = BADDR(seg) - 4, next = R32(a + 4); gap_free(a, R32(a)); seg = next; }
@@ -415,6 +492,8 @@ static void unload_seg(u32 seg) {
 static void bstr(u32 a, const char *s) { int n = strlen(s); W8(a, n); for (int i = 0; i <= n; i++) W8(a + 1 + i, s[i]); }
 
 /* -- Startskript ------------------------------------------------------- */
+static u32 next_entry(const Node *dir, u32 last, Node *o);
+static int workbench(Cpu *c);
 static int start(Cpu *c, const char *name, const char *args) {
     char path[160];
     D.err = 0;
@@ -434,7 +513,7 @@ static int start(Cpu *c, const char *name, const char *args) {
     W32(sp + 4, D.stack_size); W32(sp, ROM + T_EXIT);
     if (c->s) { c->usp = sp; set_sr(c, 0); }
     c->a[7] = sp; c->a[0] = a; c->d[0] = n;
-    c->a[6] = D.base[L_DOS];
+    c->a[6] = D.base[L_DOS]; c->a[5] = ROM + T_EXIT;   /* BCPL-Programme rufen ueber a5: das endet hier */
     c->pc = BADDR(seg) + 4;
     return 1;
 }
@@ -477,6 +556,7 @@ static void next_command(Cpu *c) {
             "assign", "addbuffers", "binddrivers", "setclock", "resident", "makedir", "copy", "prompt", "fastmemfirst", "newcli", "quit", "endskip", "date", "type", "delete"};
         int known = 0;
         for (u32 i = 0; i < sizeof skip / sizeof *skip; i++) known |= is(word, skip[i]);
+        if (is(word, "loadwb")) D.idle = -1;
         if (known) continue;
         if (is(word, "cd")) { Node x; if (resolve(p, D.cur, &x)) { u32 l = get(24, 0); W32(l + 4, x.block); W32(l + 12, x.disk); W32(l + 16, D.vol[x.disk] >> 2); D.cur = l >> 2; W32(D.proc + 0x98, D.cur); } continue; }
         if (is(word, "execute")) {
@@ -488,6 +568,7 @@ static void next_command(Cpu *c) {
         fprintf(stderr, "Startskript: %s laesst sich nicht starten (Fehler %d)\n", word, D.err);
         D.rc = 20;
     }
+    if (D.idle == -1) { D.idle = 0; if (workbench(c)) return; }
     fprintf(stderr, "Startskript beendet, Bild %d\n", frame_count);
     D.idle = 1; c->pc = ROM + T_IDLE; c->stopped = 1; c->cyc = 0; c->imask = 0;
 }
@@ -498,6 +579,105 @@ static void finish(Cpu *c, u32 rc) {
     next_command(c);
 }
 
+static int task_new(u32 proc, u32 pc, u32 sp, u32 seg, u32 stack, u32 size) {
+    int i = 1;
+    while (i < TASKS && T.t[i].used) i++;
+    if (i == TASKS) { fprintf(stderr, "Zu viele Prozesse\n"); return -1; }
+    dos_more |= 1;
+    T.t[0].used = 1;
+    memset(&T.t[i], 0, sizeof T.t[i]);
+    T.t[i].used = 1; T.t[i].proc = proc; T.t[i].seg = seg; T.t[i].stack = stack; T.t[i].stack_size = size; T.t[i].sig = 0xFFFF;
+    T.t[i].cpu.pc = pc; T.t[i].cpu.a[7] = sp; T.t[i].cpu.a[6] = EXEC;
+    if (verbose) fprintf(stderr, "[dos] Prozess %d: %x ab %x, Bild %d\n", i, proc, pc, frame_count);
+    return i;
+}
+/* Ende eines Tasks; der laufende gibt dabei ab */
+static void task_end(Cpu *c, int i) {
+    if (verbose) fprintf(stderr, "[dos] Prozess %d beendet, Bild %d\n", i, frame_count);
+    T.t[i].used = 0;
+    unload_seg(T.t[i].seg);
+    if (T.t[i].stack) gap_free(T.t[i].stack, T.t[i].stack_size);
+    for (int k = 0; k < TASKS; k++) if (T.t[k].child == i) T.t[k].child = -1;      /* Execute wartet darauf */
+    wake();
+    if (i == T.me) { int to = task_next(1); task_switch(c, to < 0 ? 0 : to); }
+}
+/* Prozess wie von CreateProc; cli: mit Kommandozeile, sonst wie von der Workbench */
+static int process(const char *name, int pri, u32 seg, u32 size, const char *args) {
+    size = size < 4096 ? 4096 : (size + 7) & ~7u;
+    u32 proc = get(0x100 + 64, 0), stack = get(size, 0), sp = stack + size - 8, nm = proc + 0x100;
+    if (!proc || !stack) { D.err = 103; return -1; }
+    for (int i = 0; name[i] && i < 60; i++) W8(nm + i, name[i]);
+    W8(proc + 8, 13); W8(proc + 9, pri); W8(proc + 15, 2); W32(proc + 10, nm); W32(proc + 0x12, 0xFFFF);
+    new_list(proc + 0x4A); new_list(proc + 0x5C + 20);
+    W8(proc + 0x5C + 8, 4); W8(proc + 0x5C + 15, 8); W32(proc + 0x5C + 16, proc);
+    W32(proc + 0x3A, stack); W32(proc + 0x3E, stack + size); W32(proc + 0x84, size);
+    W32(sp + 4, size); W32(sp, ROM + T_EXIT);
+    int i = task_new(proc, BADDR(seg) + 4, sp, args ? seg : 0, stack, size);
+    if (i < 0) return i;
+    if (args) {
+        u32 cli = get(0x40 + 0x200, 0), a = cli + 0x40;
+        int n = 0;
+        for (; args[n] && n < 250; n++) W8(a + n, args[n]);
+        W8(a + n++, '\n');
+        bstr(a + 256, name);
+        W32(cli + 0x10, (a + 256) >> 2); W32(cli + 0x3C, seg); W32(cli + 0x34, size / 4); W32(proc + 0xAC, cli >> 2);
+        for (int k = 0; k < 2; k++) { u32 h = R32(D.proc + 0x9C + k * 4); W32(proc + 0x9C + k * 4, h); W32(cli + 0x1C + k * 12, h); }
+        T.t[i].cur = D.cur; W32(proc + 0x98, D.cur);
+        T.t[i].cpu.a[0] = a; T.t[i].cpu.d[0] = n; T.t[i].cpu.a[5] = ROM + T_EXIT; T.t[i].cpu.a[6] = D.base[L_DOS];
+    }
+    return i;
+}
+/* Kommando eines Programms: "name args", auch mit run davor. Rueckgabe: Prozess, dessen Ende abzuwarten ist, 0 keiner, -1 Fehler */
+static int command(const char *text) {
+    char line[256], *p = line, path[160];
+    int back = 0;
+    snprintf(line, sizeof line, "%.250s", text);
+    for (char *q = line; *q; q++) if (*q == '\n' || *q == '\r' || *q == '\t') *q = ' ';
+    for (;;) {
+        while (*p == ' ') p++;
+        char *e = p + strcspn(p, " ");
+        int n = e - p;
+        if ((n == 3 && !strncasecmp(p, "run", 3)) || (n == 7 && !strncasecmp(p, "runback", 7))) back = 1;
+        else if (*p != '>' && *p != '<' && !(back && *p == '-')) break;
+        p = e;
+        if (!*p) return -1;
+    }
+    char *e = p + strcspn(p, " ");
+    if (*e) *e++ = 0;
+    while (*e == ' ' || *e == '>') if (*e++ == '>') { e += strspn(e, " "); e += strcspn(e, " "); }
+    if (!*p) return -1;
+    D.err = 0;
+    u32 seg = load_seg(p, D.cur);
+    if (!seg && !strpbrk(p, ":/")) { snprintf(path, sizeof path, "c:%.150s", p); seg = load_seg(path, D.cur); }
+    if (!seg) { fprintf(stderr, "Kommando %s laesst sich nicht starten (Fehler %d)\n", p, D.err); return -1; }
+    int i = process(p, 0, seg, 16384, e);
+    return i < 0 || !back ? i : 0;
+}
+/* Die Workbench ist nicht nachgebildet: startet eine Diskette nur sie, laeuft das groesste Programm mit Symbol */
+static int workbench(Cpu *c) {
+    Node dir, e, best = {0};
+    u32 k = 0;
+    if (!node_at(0, 880, &dir)) return 0;
+    k = dir.block;
+    while ((k = next_entry(&dir, k, &e))) {
+        char icon[128];
+        Node i;
+        u8 b[512];
+        if (e.type > 0 || e.size <= best.size) continue;
+        snprintf(icon, sizeof icon, "%s.info", e.name);
+        if (!child(&dir, icon, &i) || i.type > 0) continue;
+        int f = open_file(icon, 0, 0);
+        if (f < 0) continue;
+        u32 n = file_read(f, b, 0x32);
+        D.fh[f].used = 0;
+        if (n == 0x32 && b[0] == 0xE3 && b[1] == 0x10 && b[0x30] == 3) best = e;      /* WBTOOL */
+    }
+    if (!*best.name) return 0;
+    if (verbose) fprintf(stderr, "[dos] Workbench: %s\n", best.name);
+    char quoted[128];
+    snprintf(quoted, sizeof quoted, "%s", best.name);
+    return start(c, quoted, "");
+}
 static void library(int k, u32 pos, const char *name, int version) {
     u32 a = get(1040 + pos + 32, 0) + 1040, s = a + pos;
     D.base[k] = a;
@@ -509,8 +689,8 @@ static void library(int k, u32 pos, const char *name, int version) {
 void dos_boot(Cpu *c) {
     static const char *names[] = {"dos.library", "graphics.library", "intuition.library", "ciaa.resource", "ciab.resource", "andere"};
     static const int size[] = {0x40, 0x200, 0x100, 0x40, 0x40, 0x100};
-    memset(&D, 0, sizeof D);
-    dos_on = 1;
+    memset(&D, 0, sizeof D); memset(&T, 0, sizeof T);
+    dos_on = 1; dos_more = 0; gui_clear();
     D.base[L_EXEC] = EXEC;
     for (int k = L_DOS; k <= L_MISC; k++) library(k, size[k - L_DOS], names[k - L_DOS], 34);
     u32 g = D.base[L_GFX];
@@ -581,6 +761,7 @@ static void irq_step(Cpu *c) {
     memcpy(c->d, r, 32); memcpy(c->a, r + 8, 28);
     D.n_irq--;
     do_rte(c);
+    task_turn(c);
 }
 static void icr_calls(int n, int k) {
     u8 v = hw_read(n ? 0xBFDD00 : 0xBFED01, 1);
@@ -637,14 +818,43 @@ int dos_interrupt(Cpu *c, int level) {
 #define CON_H 18
 #define FONT_AT(i) (font_bits[(i) / 2] >> ((i) & 1 ? 0 : 4) & 15)
 static void event(int class, int code, int x, int y);
+static void win_event(int class, int code);
+static void win_frame_tick(void);
+static void snd_poll(void);
+static int snd_io(u32 io, int cmd);
+static void snd_abort(u32 io);
+static void wait_again(Cpu *c, u32 id);
 static void mouse_poll(void);
 static int wait_frames(Cpu *c, u32 id, int n);
+static void con_line(void) {
+    D.con_x = 0;
+    if (++D.con_y == CON_H) { memmove(D.con[0], D.con[1], sizeof D.con - sizeof D.con[0]); D.con_y--; }
+    memset(D.con[D.con_y], 0, sizeof D.con[0]);
+}
+/* con_esc: 0 = Text, sonst Bit 0 und die letzten beiden Zahlen der Steuerfolge (Bit 8-15 und 16-23) */
 static void con_put(char ch) {
-    if (D.con_esc) { if (isalpha((u8)ch)) D.con_esc = 0; return; }
+    if (D.con_esc) {
+        int x = D.con_esc >> 8 & 255, y = D.con_esc >> 16 & 255;
+        if (isdigit((u8)ch)) { D.con_esc = 1 | y << 16 | (x * 10 + ch - '0' & 255) << 8; return; }
+        if (ch == ';') { D.con_esc = 1 | x << 16; return; }
+        if (!isalpha((u8)ch)) return;
+        D.con_esc = 0;
+        if (ch == 'H') {                         /* Cursor setzen: Zeile;Spalte, ab 1 */
+            D.con_y = y ? y - 1 : 0; D.con_x = x ? x - 1 : 0;
+            if (D.con_y >= CON_H) D.con_y = CON_H - 1;
+            if (D.con_x >= CON_W) D.con_x = CON_W - 1;
+            for (int i = 0; i < D.con_x; i++) if (!D.con[D.con_y][i]) D.con[D.con_y][i] = ' ';
+        } else if (ch == 'J' || ch == 'K') {     /* bis Fenster- oder Zeilenende loeschen */
+            memset(D.con[D.con_y] + D.con_x, 0, CON_W - D.con_x);
+            if (ch == 'J') for (int l = D.con_y + 1; l < CON_H; l++) memset(D.con[l], 0, CON_W);
+        }
+        return;
+    }
     if (ch == 27 || ch == (char)0x9B) { D.con_esc = 1; return; }
+    if (ch == 12) { memset(D.con, 0, sizeof D.con); D.con_x = D.con_y = 0; return; }
     if (ch == 8) { if (D.con_x) D.con[D.con_y][--D.con_x] = 0; return; }
-    if (ch >= 32 && D.con_x < CON_W) D.con[D.con_y][D.con_x++] = ch;
-    if (ch == '\n') { D.con_x = 0; if (++D.con_y == CON_H) { memmove(D.con[0], D.con[1], sizeof D.con - sizeof D.con[0]); D.con_y--; } memset(D.con[D.con_y], 0, sizeof D.con[0]); }
+    if (ch >= 32) { if (D.con_x == CON_W) con_line(); D.con[D.con_y][D.con_x++] = ch; }
+    if (ch == '\n') con_line();
 }
 void dos_picture(void) {
     if (!D.con_wait) return;
@@ -670,7 +880,9 @@ void dos_key(int raw) {
     char ch = raw & 0x80 ? 0 : ascii(raw);
     if (bit) D.qual = raw & 0x80 ? D.qual & ~bit : D.qual | bit;
     event(1, raw, 0, 0);
+    win_event(1, raw);
     if (!D.con_wait || !ch) return;
+    if (D.con_wait == 2) { if (D.con_n < 80) D.con_in[D.con_n++] = ch == '\n' ? '\r' : ch; return; }
     if (ch == 8 ? D.con_n > 0 : D.con_n < 80) { con_put(ch); if (ch == 8) D.con_n--; else D.con_in[D.con_n++] = ch; }
 }
 static void io_done(u32 io, u32 err) { W8(io + 31, err); if (!(R8(io + 30) & 1)) reply(io); }
@@ -678,22 +890,26 @@ void dos_frame(void) {
     u32 cop = R32(D.base[L_GFX] + 0x32);
     hw_write(0xDFF084, cop >> 16, 2); hw_write(0xDFF086, cop, 2);
     mouse_poll();
+    wake(); T.slice = 1;
+    win_frame_tick(); snd_poll();
     if (D.n_handler) event(6, 0, 0, 0);
     for (int i = 0; i < 16; i++) if (D.timer[i].io && (i32)(frame_count - D.timer[i].due) >= 0) { u32 io = D.timer[i].io; D.timer[i].io = 0; W8(io + 30, R8(io + 30) & ~1); io_done(io, 0); }
 }
 /* Ruecksprungstellen im ROM-Bereich */
 int dos_trap(Cpu *c, u32 id) {
-    if (id == T_EXIT) { finish(c, c->d[0]); return 1; }
+    if (id == T_EXIT) { if (T.me) task_end(c, T.me); else finish(c, c->d[0]); return 1; }
+    if (id == T_IDLE && dos_more & 1) { c->cyc -= 200; wait_again(c, id); return 1; }
     if (id == T_IDLE) { c->stopped = 1; c->debt += c->cyc; c->cyc = 0; return 1; }
     if (id == T_IRQ) { irq_step(c); return 1; }
     return 0;
 }
 
 /* -- Geraete ----------------------------------------------------------- */
-enum { DEV_NONE, DEV_DISK, DEV_TIMER, DEV_INPUT, DEV_CONSOLE, DEV_OTHER };
+enum { DEV_NONE, DEV_DISK, DEV_TIMER, DEV_INPUT, DEV_CONSOLE, DEV_AUDIO, DEV_OTHER };
 static u32 open_device(const char *name, u32 unit, u32 io) {
-    int d = !strcmp(name, "trackdisk.device") ? DEV_DISK : !strcmp(name, "timer.device") ? DEV_TIMER : !strcmp(name, "input.device") ? DEV_INPUT : !strcmp(name, "console.device") ? DEV_CONSOLE : DEV_OTHER;
+    int d = !strcmp(name, "trackdisk.device") ? DEV_DISK : !strcmp(name, "timer.device") ? DEV_TIMER : !strcmp(name, "input.device") ? DEV_INPUT : !strcmp(name, "console.device") ? DEV_CONSOLE : !strcmp(name, "audio.device") ? DEV_AUDIO : DEV_OTHER;
     W32(io + 0x14, D.base[L_MISC]); W32(io + 0x18, d << 8 | (unit & 15)); W8(io + 31, 0);
+    if (d == DEV_AUDIO) { W32(io + 0x18, 0); if (R32(io + 38)) snd_io(io, 32); return 0; }
     if (d == DEV_DISK && (int)unit >= (disk_count() > 4 ? 4 : disk_count())) { W32(io + 0x14, ~0u); W8(io + 31, 0xFF); return ~0u; }
     if (d == DEV_OTHER) {
         fprintf(stderr, "Geraet %s nur als Attrappe\n", name);
@@ -706,6 +922,13 @@ static u32 begin_io(u32 io, int quick) {
     u32 unit = R32(io + 0x18), cmd = R16(io + 0x1C) & 0x7FFF, len = R32(io + 0x24), dst = R32(io + 0x28) & 0xFFFFFF, off = R32(io + 0x2C), err = 0;
     W8(io + 31, 0);
     if (!quick) W8(io + 30, R8(io + 30) & ~1);
+    if (unit < 16) {  /* audio.device: der Kanal steht in io_Unit */
+        W8(io + 8, 5);
+        if (snd_io(io, cmd)) { W8(io + 30, R8(io + 30) & ~1); return ~0u; }
+        W8(io + 8, 7);
+        if (!quick) reply(io);
+        return R8(io + 31);
+    }
     if (unit >> 8 == DEV_DISK) {
         W32(io + 0x20, 0);
         if (cmd == 2) {
@@ -745,7 +968,16 @@ static u32 begin_io(u32 io, int quick) {
     if (!quick) { W8(io + 8, 5); reply(io); }
     return err ? (W8(io + 31, err), err) : 0;
 }
-static void wait_again(Cpu *c, u32 id) { c->pc = ROM + id; c->debt += c->cyc; c->cyc = 0; c->a[7] = c->a[7]; if (c->imask) set_sr(c, c->s << 13); }
+static void wait_again(Cpu *c, u32 id) {
+    c->pc = ROM + id;
+    hw_write(0xDFF09A, 0xC000, 2);               /* wer wartet, gibt den Prozessor ab: Exec laesst dabei Interrupts wieder zu */
+    if (dos_more & 1 && !c->s && !D.n_irq) {
+        T.t[T.me].wait = 1;
+        int to = task_next(1);
+        if (to >= 0) { task_switch(c, to); return; }
+    }
+    c->debt += c->cyc; c->cyc = 0; if (c->imask) set_sr(c, c->s << 13);
+}
 
 /* -- exec --------------------------------------------------------------- */
 static u32 raw_do_fmt(Cpu *c) {
@@ -785,7 +1017,8 @@ int dos_exec(Cpu *c, int off, u32 id, u32 *r) {
     case 96: str_at(a[1], s, sizeof s); *r = 0; return 1;
     case 102: return 1;
     case 108: fprintf(stderr, "Alert %x\n", d[7]); return 1;
-    case 132: case 138: *r = d[0]; return 1;     /* Forbid, Permit */
+    case 132: T.t[T.me].forbid++; return 1;
+    case 138: if (T.t[T.me].forbid) T.t[T.me].forbid--; return 1;
     case 114: return 1;
     case 180:                                    /* Cause */
         if (R8(a[1] + 8) != 11 && D.n_soft < 16) { W8(a[1] + 8, 11); D.soft[D.n_soft++] = a[1]; }
@@ -837,13 +1070,32 @@ int dos_exec(Cpu *c, int off, u32 id, u32 *r) {
     case 264: *r = first_of(a[0]) ? R32(a[0] + 8) : 0; if (*r) unlink_node(*r); return 1;
     case 270: enqueue(a[0], a[1]); return 1;
     case 276: str_at(a[1], s, sizeof s); *r = find_name(a[0], s); return 1;
-    case 282: fprintf(stderr, "Weiterer Prozess verlangt, nicht nachgebildet\n"); return 1;
-    case 288: if (!a[1] || a[1] == D.proc) { finish(c, 0); return 2; } return 1;
-    case 294: *r = a[1] ? 0 : D.proc; return 1;
-    case 300: *r = 0; return 1;
+    case 282: {                                  /* AddTask */
+        u32 sp = R32(a[1] + 0x36) - 4;
+        W32(sp, a[3] ? a[3] : ROM + T_EXIT);
+        if (!R32(a[1] + 0x4A)) new_list(a[1] + 0x4A);
+        W8(a[1] + 8, 1);
+        task_new(a[1], a[2], sp, 0, 0, 0);
+        *r = a[1]; return 1; }
+    case 288:                                    /* RemTask */
+        if (a[1] && a[1] != D.proc) { int i = task_of(a[1]); if (i && i != T.me) task_end(c, i); return 1; }
+        if (T.me) { task_end(c, T.me); return 2; }
+        finish(c, 0); return 2;
+    case 294:                                    /* FindTask */
+        if (!a[1]) { *r = D.proc; return 1; }
+        str_at(a[1], s, sizeof s); *r = 0;
+        for (int i = 0; i < TASKS && dos_more & 1; i++) if (T.t[i].used) {
+            u32 p = i == T.me ? D.proc : T.t[i].proc;
+            char n[64];
+            if (!R32(p + 10)) continue;
+            str_at(R32(p + 10), n, sizeof n);
+            if (!strcmp(s, n)) *r = p;
+        }
+        return 1;
+    case 300: *r = (i8)R8(a[1] + 9); W8(a[1] + 9, d[0]); return 1;
     case 306: *r = R32(D.proc + 0x1A); W32(D.proc + 0x1A, (*r & ~d[1]) | (d[0] & d[1])); return 1;
     case 318: *r = R32(D.proc + 0x1A) & d[0]; if (!*r) { wait_again(c, id); return 2; } W32(D.proc + 0x1A, R32(D.proc + 0x1A) & ~*r); return 1;
-    case 324: signal_task(d[0]); return 1;
+    case 324: signal_task(a[1], d[0]); return 1;
     case 330: { int n = (i8)d[0]; if (n < 0) for (n = 31; n >= 0 && D.sig_alloc >> n & 1; n--) ; if (n >= 0) { D.sig_alloc |= 1u << n; W32(D.proc + 0x1A, R32(D.proc + 0x1A) & ~(1u << n)); } *r = n; return 1; }
     case 336: if ((i8)d[0] >= 0) D.sig_alloc &= ~(1u << (d[0] & 31)); return 1;
     case 354: new_list(a[1] + 20); enqueue(EXEC + 0x188, a[1]); return 1;
@@ -866,7 +1118,7 @@ int dos_exec(Cpu *c, int off, u32 id, u32 *r) {
         if (R8(a[1] + 8) == 5) { wait_again(c, id); return 2; }
         if (R8(a[1] + 8) == 7 && R32(a[1] + 14)) { unlink_node(a[1]); W8(a[1] + 8, 0); }
         *r = R8(a[1] + 31); return 1;
-    case 480: for (int i = 0; i < 16; i++) if (D.timer[i].io == a[1]) { D.timer[i].io = 0; io_done(a[1], 0xFE); } *r = 0; return 1;
+    case 480: snd_abort(a[1]); for (int i = 0; i < 16; i++) if (D.timer[i].io == a[1]) { D.timer[i].io = 0; io_done(a[1], 0xFE); } *r = 0; return 1;
     case 522: *r = raw_do_fmt(c); return 1;
     case 534: *r = a[1] < 0x80000 ? 3 : a[1] < RAM_SIZE ? 5 : 0; return 1;
     case 558: memset(ram + a[0], 0, 46); new_list(a[0] + 16); return 1;
@@ -941,6 +1193,7 @@ static int dos_lib(Cpu *c, int off, u32 id, u32 *r) {
     Node n;
     int i;
     *r = 0;
+    if (off <= 156 && off != 132 && !c->s) hw_write(0xDFF09A, 0xC000, 2);      /* Dateizugriffe warten immer */
     switch (off) {
     case 30:                                     /* Open */
         str_at(d[1], s, sizeof s);
@@ -948,9 +1201,20 @@ static int dos_lib(Cpu *c, int off, u32 id, u32 *r) {
         if (verbose) fprintf(stderr, "[dos] Open(%s, %d) = %d (%d)\n", s, d[2], i, i < 0 ? D.err : 0);
         if (i >= 0) { u32 h = get(48, 0); W32(h + 0x24, i + 1); *r = h >> 2; }
         return 1;
-    case 36: if ((i = handle(d[1])) >= 0) { D.fh[i].used = 0; gap_free(BADDR(d[1]), 48); } *r = ~0u; return 1;
+    case 36:                                     /* Close: d1 ist danach leer, der Entpacker von Eye of the Beholder rechnet mit dem Rest weiter */
+        if ((i = handle(d[1])) >= 0) { D.fh[i].used = 0; gap_free(BADDR(d[1]), 48); }
+        d[1] = 0; *r = ~0u; return 1;
     case 42:                                     /* Read */
         if ((i = handle(d[1])) < 0) { D.err = 211; *r = ~0u; return 1; }
+        if (D.fh[i].used == 3) {                 /* RAW: Tasten sofort */
+            D.con_wait = 2;
+            if (!D.con_n) { wait_again(c, id); return 2; }
+            u32 k = 0;
+            while (k < d[3] && k < (u32)D.con_n) { W8(d[2] + k, D.con_in[k]); k++; }
+            memmove(D.con_in, D.con_in + k, D.con_n -= k);
+            D.con_wait = 0;
+            *r = k; return 1;
+        }
         if (D.fh[i].used == 2) {                 /* ganze Zeile aus dem Textfenster */
             D.con_wait = 1;
             if (!D.con_n || D.con_in[D.con_n - 1] != '\n') { wait_again(c, id); return 2; }
@@ -966,7 +1230,7 @@ static int dos_lib(Cpu *c, int off, u32 id, u32 *r) {
         return 1;
     case 48:
         if ((i = handle(d[1])) < 0) { D.err = 211; *r = ~0u; return 1; }
-        if (D.fh[i].used == 2) { for (u32 k = 0; k < d[3] && k < 400; k++) { con_put(R8(d[2] + k)); if (verbose) fputc(R8(d[2] + k), stderr); } *r = d[3]; return 1; }
+        if (D.fh[i].used >= 2) { for (u32 k = 0; k < d[3] && k < 400; k++) { con_put(R8(d[2] + k)); if (verbose) fputc(R8(d[2] + k), stderr); } *r = d[3]; return 1; }
         *r = (d[2] & 0xFFFFFF) + d[3] <= RAM_SIZE ? file_write(i, ram + (d[2] & 0xFFFFFF), d[3]) : ~0u;
         return 1;
     case 54: case 60: *r = R32(D.proc + (off == 54 ? 0x9C : 0xA0)); return 1;
@@ -994,395 +1258,39 @@ static int dos_lib(Cpu *c, int off, u32 id, u32 *r) {
     case 114: { u32 v = d[2]; memset(ram + (v & 0xFFFFF), 0, 36); lock_node(d[1], &n); W32(v + 8, 82); W32(v + 12, 1758); W32(v + 16, 1000); W32(v + 20, 488); W32(v + 24, 0x444F5300); W32(v + 28, D.vol[n.disk] >> 2); *r = ~0u; return 1; }
     case 126: *r = D.cur; D.cur = d[1]; W32(D.proc + 0x98, d[1]); return 1;
     case 132: *r = D.err; return 1;
-    case 144: finish(c, d[1]); return 2;
-    case 150: str_at(d[1], s, sizeof s); D.err = 0; *r = load_seg(s, D.cur); return 1;
+    case 138: {                                  /* CreateProc */
+        str_at(d[1], s, sizeof s);
+        i = process(s, (i8)d[2], d[3], d[4], 0);
+        if (i > 0) *r = T.t[i].proc + 0x5C;
+        return 1; }
+    case 144: if (T.me) task_end(c, T.me); else finish(c, d[1]); return 2;
+    case 150:
+        if (!d[1]) { D.err = 0; i = handle(d[3]); *r = i < 0 ? ~0u : load_hunks("Overlay", i, d[2] << 2); if (!*r) *r = ~0u; return 1; }
+        str_at(d[1], s, sizeof s); D.err = 0; *r = load_seg(s, D.cur); return 1;
     case 156: unload_seg(d[1]); *r = ~0u; return 1;
     case 186: case 180: case 120: *r = ~0u; return 1;
     case 192: W32(d[1], 5000); W32(d[1] + 4, frame_count / 3000); W32(d[1] + 8, frame_count % 3000); *r = d[1]; return 1;
     case 198:                                    /* Delay */
         return wait_frames(c, id, d[1] ? d[1] : 1);
-    case 204: *r = 0; return 1;
+    case 204:                                    /* WaitForChar */
+        if ((i = handle(d[1])) < 0 || D.fh[i].used != 3) return 1;
+        D.con_wait = 2;
+        if (D.con_n) { D.until = 0; *r = ~0u; return 1; }
+        if (wait_frames(c, id, d[2] / 20000 + 1) == 2) return 2;
+        D.con_wait = 0;
+        return 1;
+    case 222:                                    /* Execute */
+        if (!T.t[T.me].child) {
+            str_at(d[1], s, sizeof s);
+            if (verbose) fprintf(stderr, "[dos] Execute(%s)\n", s);
+            if ((i = command(s)) <= 0) { *r = i ? 0 : ~0u; return 1; }
+            T.t[T.me].child = i;
+        } else if (T.t[T.me].child == -1) { *r = ~0u; T.t[T.me].child = 0; return 1; }
+        wait_again(c, id); return 2;
     case 210: lock_node(d[1], &n); { u8 b[512]; if (block(n.disk, n.block, b) && b32(b + 0x1F4) && node_at(n.disk, b32(b + 0x1F4), &n)) *r = make_lock(&n); } return 1;
     case 216: *r = ~0u; return 1;                /* IsInteractive */
     }
     return 0;
 }
 
-/* -- graphics, intuition ----------------------------------------------- */
-/* Bildschirm: ViewPorts werden zu einer Copperliste, der Mauszeiger ist Sprite 0 */
-#define COP_WORDS 1024
-static u32 cop_at, cop_end; static int cop_past;      /* cop_past: Warten auf Zeile 255 ist schon eingetragen */
-static void cmove(int reg, u32 v) { if (cop_at + 4 <= cop_end) { W16(cop_at, reg); W16(cop_at + 2, v); cop_at += 4; } }
-static void cwait_at(int y, int h) {
-    if (cop_at + 8 > cop_end) return;
-    if (y > 255 && !cop_past) { W32(cop_at, 0xFFDFFFFE); cop_at += 4; cop_past = 1; }
-    W16(cop_at, (y & 255) << 8 | (h & 0xFE) | 1); W16(cop_at + 2, 0xFFFE); cop_at += 4;
-}
-static void cwait(int y) { cwait_at(y, 0); }
-/* Copperliste des Programms (UCopperListInit, CMove, CWait, CBump): CopIns zu 6 Bytes, Art 0 = Schreiben, 1 = Warten */
-static void ucop_init(u32 u, int n) {
-    u32 l = R32(u + 4);
-    if (n < 1) n = 1;
-    if (l && R16(l + 30) < n) { gap_free(R32(l + 12), R16(l + 30) * 6); gap_free(l, 34); l = 0; }
-    if (!l) {
-        if (!(l = get(34, 0))) return;
-        u32 b = get(n * 6, 0);
-        if (!b) { gap_free(l, 34); return; }
-        W32(l + 12, b); W16(l + 30, n); W32(u + 4, l);
-    }
-    W32(u + 8, l); W32(l + 16, R32(l + 12)); W16(l + 28, 0);
-}
-static void ucop_put(u32 u, int kind, u32 a, u32 b) {
-    if (!R32(u + 4)) ucop_init(u, 128);
-    u32 l = R32(u + 8);
-    if (!l || R16(l + 28) >= R16(l + 30)) return;
-    u32 at = R32(l + 16);
-    W16(at, kind); W16(at + 2, a); W16(at + 4, b);
-}
-static void ucop_bump(u32 u) {
-    u32 l = R32(u + 8);
-    if (!l || R16(l + 28) >= R16(l + 30)) return;
-    W16(l + 28, R16(l + 28) + 1); W32(l + 16, R32(l + 16) + 6);
-}
-static void ucop_free(u32 vp) {
-    u32 u = R32(vp + 20), l = u ? R32(u + 4) : 0;
-    if (l) { gap_free(R32(l + 12), R16(l + 30) * 6); gap_free(l, 34); }
-    if (u) { W32(u + 4, 0); W32(u + 8, 0); W32(vp + 20, 0); }
-}
-static void ucop_merge(u32 vp, int vs, int h, int lace) {
-    u32 u = R32(vp + 20), l = u ? R32(u + 4) : 0;
-    if (!l) return;
-    for (int i = 0, n = R16(l + 28); i < n; i++) {
-        u32 at = R32(l + 12) + i * 6;
-        int a = (i16)R16(at + 2), b = R16(at + 4);
-        if (!R16(at)) { cmove(a & 0x1FE, b); continue; }
-        if (lace) a /= 2;
-        if (a >= h) return;
-        cwait_at(vs + a, b);
-    }
-}
-static u32 colour(u32 vp, int i) { u32 cm = R32(vp + 4); return cm && i < R16(cm + 2) ? R16(R32(cm + 4) + i * 2) : 0; }
-static void build_view(u32 view) {
-    u32 cl = R32(view + 4);
-    if (!cl) { cl = get(16, 0); W32(cl + 4, get(COP_WORDS * 2, 2)); W32(view + 4, cl); }
-    cop_past = 0; cop_at = R32(cl + 4); cop_end = cop_at + COP_WORDS * 2 - 4;
-    for (int i = 0; i < 8; i++) { u32 p = D.sprite[i] ? D.sprite[i] : D.blank; cmove(0x120 + i * 4, p >> 16); cmove(0x122 + i * 4, p); }
-    for (u32 vp = R32(view); vp; vp = R32(vp)) {
-        u32 ri = R32(vp + 36), bm = ri ? R32(ri + 4) : 0;
-        if (!bm) continue;
-        int modes = R16(vp + 32), hi = modes >> 15, w = R16(vp + 24), h = R16(vp + 26), row = R16(bm), depth = R8(bm + 5);
-        int hs = 0x81 + (hi ? (i16)R16(vp + 28) / 2 : (i16)R16(vp + 28)), vs = 0x2C + (i16)R16(vp + 30), lace = modes >> 2 & 1;
-        int sx = (i16)R16(ri + 8), sy = (i16)R16(ri + 10), fine = hi ? 0 : -sx & 15, words = w / 16;
-        if (lace) h /= 2;
-        if (vs < 0x1A) vs = 0x1A;
-        cwait(vs - 1);
-        cmove(0x100, 0x0200);
-        for (int i = 0; i < 32; i++) cmove(0x180 + i * 2, colour(vp, i));
-        cmove(0x08E, (vs & 255) << 8 | (hs & 255)); cmove(0x090, ((vs + h) & 255) << 8 | ((hs + (hi ? w / 2 : w)) & 255));
-        int ddf = hi ? (hs - 9) / 2 : (hs - 17) / 2;
-        cmove(0x092, (ddf - (fine ? 8 : 0)) & 0xFC); cmove(0x094, (ddf + (hi ? 4 * (words - 2) : 8 * (words - 1))) & 0xFC);
-        int mod = row - words * 2 - (fine ? 2 : 0) + (lace ? row : 0);
-        cmove(0x108, mod); cmove(0x10A, mod);
-        cmove(0x102, fine * 0x11); cmove(0x104, 0x24);
-        for (int i = 0; i < depth && i < 6; i++) {
-            u32 p = R32(bm + 8 + i * 4) + sy * row + (sx >> 4) * 2;
-            cmove(0x0E0 + i * 4, p >> 16); cmove(0x0E2 + i * 4, p);
-        }
-        cwait(vs);
-        cmove(0x100, (modes & 0x8C00) | (depth & 7) << 12 | 0x200);
-        ucop_merge(vp, vs, h, lace);
-        cwait(vs + h);
-        cmove(0x100, 0x0200);
-    }
-    W32(cop_at, 0xFFFFFFFE);
-    W32(cl + 8, (cop_at - R32(cl + 4)) / 4 + 1);
-}
-static void load_view(u32 view) {
-    u32 g = D.base[L_GFX];
-    W32(g + 0x22, view);
-    W32(g + 0x32, view && R32(view + 4) ? R32(R32(view + 4) + 4) : 0x430); W32(g + 0x36, R32(g + 0x32));
-}
-static void refresh_view(void) { u32 v = R32(D.base[L_GFX] + 0x22); if (v && R32(v + 4)) build_view(v); }
-static void place_sprite(u32 data, int height, int x, int y) {
-    int hs = 0x80 + x, vs = 0x2C + y, ve = vs + height;
-    if (!data) return;
-    W16(data, (vs & 255) << 8 | (hs >> 1 & 255)); W16(data + 2, (ve & 255) << 8 | (vs >> 8 & 1) << 2 | (ve >> 8 & 1) << 1 | (hs & 1));
-}
-static void place_pointer(void) {
-    u32 ib = D.base[L_INT];
-    W16(ib + 0x44, D.my); W16(ib + 0x46, D.mx);
-    for (u32 sc = R32(ib + 0x3C); sc; sc = R32(sc)) {
-        int x = R16(sc + 0x4C) & 0x8000 ? D.mx : D.mx / 2, y = R16(sc + 0x4C) & 4 ? D.my : D.my / 2;
-        W16(sc + 0x10, y); W16(sc + 0x12, x);
-        for (u32 w = R32(sc + 4); w; w = R32(w)) { W16(w + 12, y - (i16)R16(w + 6)); W16(w + 14, x - (i16)R16(w + 4)); }
-    }
-    if (D.sprite[0]) place_sprite(D.sprite[0], D.ptr_h, D.mx / 2 + D.ptr_x, D.my / 2 + D.ptr_y);
-}
-/* Ereignisse fuer die Handler der input.device; ausgeliefert wird einmal je Bild */
-static void event(int class, int code, int x, int y) {
-    if (D.n_ev == 16 || !D.events) return;
-    u32 e = D.events + D.n_ev++ * 24;
-    memset(ram + e, 0, 24);
-    W8(e + 4, class); W16(e + 6, code); W16(e + 8, D.qual); W16(e + 10, x); W16(e + 12, y);
-    W32(e + 14, frame_count / 50); W32(e + 18, frame_count % 50 * 20000);
-}
-static void mouse_poll(void) {
-    u16 now_at = hw_read(0xDFF00A, 2), pot = hw_read(0xDFF016, 2);
-    int dx = (i8)((now_at & 255) - (D.mouse_was & 255)), dy = (i8)((now_at >> 8) - (D.mouse_was >> 8));
-    int b = !(hw_read(0xBFE001, 1) & 0x40) | (pot & 0x400 ? 0 : 2);
-    if (joy[0] & 15) dx = dy = 0; else D.mouse_was = now_at;
-    if (dx || dy) {
-        D.mx += dx * 2; D.my += dy * 2;
-        D.mx = D.mx < 0 ? 0 : D.mx > 639 ? 639 : D.mx; D.my = D.my < 0 ? 0 : D.my > 511 ? 511 : D.my;
-        event(2, 0xFF, dx, dy);
-    }
-    for (int i = 0; i < 2; i++) if ((b ^ D.buttons) >> i & 1) {
-        int down = b >> i & 1, q = i ? 0x2000 : 0x4000;
-        D.qual = down ? D.qual | q : D.qual & ~q;
-        event(2, 0x68 + i + (down ? 0 : 0x80), 0, 0);
-    }
-    D.buttons = b;
-    place_pointer();
-}
-static void blit_bitmap(Cpu *c) {
-    u32 src = c->a[0], dst = c->a[1];
-    int sx = (i16)c->d[0], sy = (i16)c->d[1], dx = (i16)c->d[2], dy = (i16)c->d[3], w = (i16)c->d[4], h = (i16)c->d[5], f = c->d[6] & 255, mask = c->d[7] & 255;
-    int srow = R16(src), drow = R16(dst), n = R8(dst + 5);
-    if (R8(src + 5) < n) n = R8(src + 5);
-    if (w <= 0 || h <= 0 || w > 2048 || h > 2048) return;
-    if (dx < 0) { w += dx; sx -= dx; dx = 0; }
-    if (dy < 0) { h += dy; sy -= dy; dy = 0; }
-    if (dx + w > drow * 8) w = drow * 8 - dx;
-    if (w <= 0 || h <= 0) return;
-    static u8 buf[2048][260];
-    int from = sx >> 3, bytes = ((sx + w - 1) >> 3) - from + 1, shift = (sx & 7) - (dx & 7), d0 = dx >> 3, d1 = (dx + w - 1) >> 3;
-    for (int k = 0; k < n; k++) {
-        if (!(mask >> k & 1)) continue;
-        u32 sp = R32(src + 8 + k * 4), dp = R32(dst + 8 + k * 4);
-        for (int y = 0; y < h; y++) {
-            memset(buf[y], !sp ? 0 : sp == ~0u ? 255 : 0, 260);
-            if (sp && sp != ~0u) for (int i = 0; i < bytes; i++) buf[y][i + 1] = R8(sp + (sy + y) * srow + from + i);
-        }
-        for (int y = 0; y < h; y++) for (int i = d0; i <= d1; i++) {
-            int q = i - d0 + 1, b = shift >= 0 ? (buf[y][q] << 8 | buf[y][q + 1]) >> (8 - shift) & 255 : (buf[y][q - 1] << 8 | buf[y][q]) >> -shift & 255;
-            u32 at = dp + (dy + y) * drow + i;
-            int old = R8(at), m = 255, v = 0;
-            if (i == d0) m &= 255 >> (dx & 7);
-            if (i == d1) m &= 255 << (7 - ((dx + w - 1) & 7));
-            if (f & 0x80) v |= b & old;
-            if (f & 0x40) v |= b & ~old;
-            if (f & 0x20) v |= ~b & old;
-            if (f & 0x10) v |= ~b & ~old;
-            W8(at, (old & ~m) | (v & m & 255));
-        }
-        c->cyc -= (w / 16 + 1) * h * 12;
-    }
-}
-static void plot(u32 rp, int x, int y) {
-    u32 bm = R32(rp + 4);
-    int mode = R8(rp + 28), pen = mode & 4 ? R8(rp + 26) : R8(rp + 25);
-    if (!bm || x < 0 || y < 0 || x >= R16(bm) * 8 || y >= R16(bm + 2)) return;
-    for (int p = 0; p < R8(bm + 5); p++) {
-        u32 at = R32(bm + 8 + p * 4) + y * R16(bm) + x / 8;
-        int bit = 128 >> (x & 7), old = R8(at);
-        if (R8(rp + 24) >> p & 1) W8(at, mode & 2 ? (pen >> p & 1 ? old ^ bit : old) : pen >> p & 1 ? old | bit : old & ~bit);
-    }
-}
-static void draw_line(u32 rp, int x1, int y1) {
-    int x = (i16)R16(rp + 36), y = (i16)R16(rp + 38), dx = abs(x1 - x), dy = -abs(y1 - y), sx = x < x1 ? 1 : -1, sy = y < y1 ? 1 : -1, e = dx + dy;
-    for (int n = 0; n < 4096; n++) {
-        plot(rp, x, y);
-        if (x == x1 && y == y1) break;
-        int e2 = 2 * e;
-        if (e2 >= dy) { e += dy; x += sx; }
-        if (e2 <= dx) { e += dx; y += sy; }
-    }
-    W16(rp + 36, x1); W16(rp + 38, y1);
-}
-static void draw_text(u32 rp, u32 str, int n) {
-    u32 bm = R32(rp + 4);
-    int x = (i16)R16(rp + 36), y = (i16)R16(rp + 38) - 6, fg = R8(rp + 25), bg = R8(rp + 26), mode = R8(rp + 28);
-    if (!bm) return;
-    for (int i = 0; i < n; i++, x += 8) {
-        int ch = R8(str + i), k = 0;
-        while (k < FONT_N && font_chars[k] != ch) k++;
-        if (k == FONT_N) k = 0;
-        for (int yy = 0; yy < 8; yy++) for (int xx = 0; xx < 8; xx++) {
-            int px = x + xx, py = y + yy, on = FONT_AT((k * FONT_H + 3 + yy * 3) * FONT_W + xx * 13 / 8 + 1) > 7;
-            if (px < 0 || py < 0 || px >= R16(bm) * 8 || py >= R16(bm + 2) || (!on && !(mode & 1))) continue;
-            for (int p = 0; p < R8(bm + 5); p++) {
-                u32 at = R32(bm + 8 + p * 4) + py * R16(bm) + px / 8;
-                int bit = 128 >> (px & 7);
-                W8(at, (on ? fg : bg) >> p & 1 ? R8(at) | bit : R8(at) & ~bit);
-            }
-        }
-    }
-    W16(rp + 36, x);
-}
-static void set_colour(u32 vp, int i, int v) { u32 cm = R32(vp + 4); if (cm && i >= 0 && i < R16(cm + 2)) W16(R32(cm + 4) + i * 2, v); }
-static u32 new_colours(int n) { u32 m = get(8 + n * 2, 0); W16(m + 2, n); W32(m + 4, m + 8); return m; }
-static void init_rastport(u32 rp) { memset(ram + (rp & (RAM_SIZE - 1)), 0, 100); W8(rp + 24, 0xFF); W8(rp + 25, 0xFF); W8(rp + 27, 0xFF); W8(rp + 28, 1); W16(rp + 34, 0xFFFF); }
-static int wait_frames(Cpu *c, u32 id, int n) {
-    if (!D.until) D.until = frame_count + n;
-    if (frame_count < (int)D.until) { wait_again(c, id); return 2; }
-    D.until = 0;
-    return 1;
-}
-static int gfx_lib(Cpu *c, int off, u32 id, u32 *r) {
-    u32 *d = c->d, *a = c->a;
-    *r = 0;
-    switch (off) {
-    case 30: blit_bitmap(c); *r = R8(a[1] + 5); return 1;
-    case 60: draw_text(a[1], a[0], d[0] & 0xFFFF); return 1;
-    case 192: for (int i = 0; i < (int)d[0]; i++) set_colour(a[0], i, R16(a[1] + i * 2)); refresh_view(); return 1;
-    case 198: init_rastport(a[1]); return 1;
-    case 204: memset(ram + (a[0] & (RAM_SIZE - 1)), 0, 40); W8(a[0] + 34, 0x24); return 1;
-    case 210: build_view(a[1]); return 1;
-    case 216: return 1;                          /* MakeVPort: erledigt MrgCop mit */
-    case 222: load_view(a[1]); hw_write(0xDFF096, 0x83A0, 2); return 1;
-    case 228: *r = d[0]; return 1;               /* WaitBlit */
-    case 240: W16(a[1] + 36, d[0]); W16(a[1] + 38, d[1]); return 1;
-    case 246: draw_line(a[1], (i16)d[0], (i16)d[1]); return 1;
-    case 270: return wait_frames(c, id, 1);
-    case 306:                                    /* RectFill */
-        for (int y = (i16)d[1]; y <= (i16)d[3]; y++) for (int x = (i16)d[0]; x <= (i16)d[2]; x++) plot(a[1], x, y);
-        return 1;
-    case 318: *r = 0; { u32 bm = R32(a[1] + 4); int x = (i16)d[0], y = (i16)d[1]; if (bm) for (int p = 0; p < R8(bm + 5); p++) *r |= (u32)(R8(R32(bm + 8 + p * 4) + y * R16(bm) + x / 8) >> (7 - (x & 7)) & 1) << p; } return 1;
-    case 324: plot(a[1], (i16)d[0], (i16)d[1]); return 1;
-    case 288: set_colour(a[0], d[0], (d[1] & 15) << 8 | (d[2] & 15) << 4 | (d[3] & 15)); refresh_view(); return 1;
-    case 300:                                    /* BltClear */
-        for (u32 i = 0, n = d[1] & 2 ? (d[0] >> 16) * (d[0] & 0xFFFF) : d[0]; i < n; i++) W8(a[1] + i, 0);
-        return 1;
-    case 342: W8(a[1] + 25, d[0]); return 1;
-    case 348: W8(a[1] + 26, d[0]); return 1;
-    case 354: W8(a[1] + 28, d[0]); return 1;
-    case 360: memset(ram + (a[1] & (RAM_SIZE - 1)), 0, 18); W16(a[1] + 12, 0x2C); W16(a[1] + 14, 0x81); return 1;
-    case 390: { u32 w = (d[1] + 15) / 16 * 2; W16(a[0], w); W16(a[0] + 2, d[2]); W8(a[0] + 4, 0); W8(a[0] + 5, d[0]); W16(a[0] + 6, 0); return 1; }
-    case 402: return 1;                          /* WaitBOVP */
-    case 408: {                                  /* GetSprite */
-        int n = (i16)d[0];
-        if (n < 0) for (n = 1; n < 8 && D.sprites >> n & 1; n++) ;
-        if (n > 7 || D.sprites >> n & 1) n = -1; else { D.sprites |= 1 << n; W16(a[0] + 10, n); }
-        *r = n; return 1; }
-    case 414: D.sprites &= ~(1 << (d[0] & 7)); D.sprite[d[0] & 7] = 0; refresh_view(); return 1;
-    case 420: case 426: {                        /* ChangeSprite, MoveSprite */
-        int n = R16(a[1] + 10) & 7;
-        if (off == 420) W32(a[1], a[2]); else { W16(a[1] + 6, d[0]); W16(a[1] + 8, d[1]); }
-        int vx = a[0] ? (i16)R16(a[0] + 28) : 0, vy = a[0] ? (i16)R16(a[0] + 30) : 0;
-        place_sprite(R32(a[1]), R16(a[1] + 4), (i16)R16(a[1] + 6) + vx, (i16)R16(a[1] + 8) + vy);
-        if (D.sprite[n] != R32(a[1])) { D.sprite[n] = R32(a[1]); refresh_view(); }
-        return 1; }
-    case 456: case 462: *r = d[0]; return 1;     /* OwnBlitter, DisownBlitter: aendern kein Register */
-    case 492: *r = gap_alloc((d[0] + 15) / 16 * 2 * d[1], 2); return 1;
-    case 498: gap_free(a[0], (d[0] + 15) / 16 * 2 * d[1]); return 1;
-    case 366: ucop_bump(a[1]); return 1;
-    case 372: ucop_put(a[1], 0, d[0] & 0x1FE, d[1]); return 1;
-    case 378: ucop_put(a[1], 1, d[0], d[1]); return 1;
-    case 594: ucop_init(a[0], d[0] & 0xFFFF); *r = R32(a[0] + 4); return 1;
-    case 540: ucop_free(a[0]); return 1;
-    case 564: if (a[0]) { if (R32(D.base[L_GFX] + 0x32) == R32(a[0] + 4)) load_view(0); gap_free(R32(a[0] + 4), COP_WORDS * 2); gap_free(a[0], 16); } return 1;
-    case 570: *r = new_colours(d[0]); return 1;
-    case 576: if (a[0]) gap_free(a[0], 8 + R16(a[0] + 2) * 2); return 1;
-    case 582: *r = a[0] && d[0] < R16(a[0] + 2) ? R16(R32(a[0] + 4) + d[0] * 2) : ~0u; return 1;
-    }
-    return 0;
-}
-static u32 open_screen(u32 ns) {
-    u32 s = get(360, 0), vp = s + 0x2C, bm = s + 0xB8, ib = D.base[L_INT], cm = new_colours(32), ri = get(12, 0);
-    static const u16 base[4] = {0x05A, 0xFFF, 0x002, 0xF80};
-    for (int i = 0; i < 8; i += 2) W16(s + 8 + i, R16(ns + i));
-    int w = R16(ns + 4), h = R16(ns + 6), depth = R16(ns + 8);
-    W16(s + 0x14, R16(ns + 14)); W32(s + 0x16, R32(ns + 20));
-    if (R16(ns + 14) & 0x40 && R32(ns + 28)) for (int i = 0; i < 40; i += 4) W32(bm + i, R32(R32(ns + 28) + i));
-    else {
-        W16(bm, (w + 15) / 16 * 2); W16(bm + 2, h); W8(bm + 5, depth);
-        for (int i = 0; i < depth; i++) { u32 p = get((w + 15) / 16 * 2 * h, 2); if (!p) return 0; W32(bm + 8 + i * 4, p); }
-        W16(s + 0x14, R16(s + 0x14) & ~0x40);
-    }
-    for (int i = 0; i < 32; i++) W16(cm + 8 + i * 2, base[i & 3]);
-    init_rastport(s + 0x54); W32(s + 0x58, bm);
-    W32(vp + 4, cm); W16(vp + 24, w); W16(vp + 26, h); W16(vp + 28, R16(ns)); W16(vp + 30, R16(ns + 2)); W16(vp + 32, R16(ns + 12)); W8(vp + 34, 0x24);
-    W32(vp + 36, ri); W32(ri + 4, bm);
-    u32 view = ib + 0x22;
-    W32(s, R32(ib + 0x3C)); W32(vp, R32(view)); W32(ib + 0x3C, s); W32(ib + 0x38, s);
-    W32(vp, 0); W32(view, vp); W16(view + 12, 0x2C); W16(view + 14, 0x81);
-    build_view(view); load_view(view);
-    hw_write(0xDFF096, 0x83A0, 2);
-    return s;
-}
-static int int_lib(Cpu *c, int off, u32 id, u32 *r) {
-    u32 *d = c->d, *a = c->a, ib = D.base[L_INT], view = ib + 0x22;
-    (void)id;
-    *r = 0;
-    switch (off) {
-    case 60: D.sprite[0] = 0; refresh_view(); return 1;
-    case 66: {                                   /* CloseScreen */
-        u32 s = a[0], p = ib + 0x3C, bm = s + 0xB8;
-        while (R32(p) && R32(p) != s) p = R32(p);
-        if (R32(p)) W32(p, R32(s));
-        if (!(R16(s + 0x14) & 0x40)) for (int i = 0; i < R8(bm + 5); i++) gap_free(R32(bm + 8 + i * 4), R16(bm) * R16(bm + 2));
-        u32 top = R32(ib + 0x3C);
-        W32(view, top ? top + 0x2C : 0); W32(ib + 0x38, top);
-        build_view(view);
-        gap_free(R32(s + 0x30), 72); gap_free(R32(s + 0x50), 12); gap_free(s, 360);
-        return 1; }
-    case 72: { u32 p = R32(a[0] + 0x2E) + 4; while (R32(p) && R32(p) != a[0]) p = R32(p); if (R32(p)) W32(p, R32(a[0])); gap_free(a[0], 140); return 1; }
-    case 78: case 210: *r = 1; return 1;         /* CloseWorkBench, OpenWorkBench */
-    case 90: *r = 1; return 1;                   /* DisplayAlert */
-    case 198: *r = open_screen(a[0]); return 1;
-    case 204: {                                  /* OpenWindow */
-        u32 w = get(140, 0), sc = R32(a[0] + 0x1E);
-        if (!sc) sc = R32(ib + 0x3C);
-        if (!sc) return 1;
-        for (int i = 0; i < 8; i += 2) W16(w + 4 + i, R16(a[0] + i));
-        W32(w + 0x18, R32(a[0] + 14)); W32(w + 0x2E, sc); W32(w + 0x32, sc + 0x54); W32(w + 0x52, R32(a[0] + 10));
-        W32(w, R32(sc + 4)); W32(sc + 4, w); W32(ib + 0x34, w);
-        *r = w; return 1; }
-    case 252: case 246: case 282: case 450: case 162: return 1;
-    case 270:                                    /* SetPointer */
-        D.sprite[0] = a[1]; D.ptr_h = d[0]; D.ptr_x = (i8)d[2]; D.ptr_y = (i8)d[3];
-        place_pointer(); refresh_view(); return 1;
-    case 294: *r = view; return 1;
-    case 300: *r = R32(a[0] + 0x2E) + 0x2C; return 1;
-    case 348: *r = 0; return 1;                  /* AutoRequest */
-    case 378: case 384: case 390: build_view(view); load_view(view); return 1;
-    }
-    return 0;
-}
-/* console.device: RawKeyConvert */
-static int misc_lib(Cpu *c, int off, u32 *r) {
-    u32 *d = c->d, *a = c->a;
-    if (off != 48) return 0;
-    *r = 0;
-    if (R8(a[0] + 4) != 1 || R16(a[0] + 6) & 0x80) return 1;
-    int raw = R16(a[0] + 6) & 127, q = R16(a[0] + 8);
-    char ch = ascii(raw);
-    if (raw >= 0x4C && raw <= 0x4F && d[1] >= 2) { W8(a[1], 0x9B); W8(a[1] + 1, "ABCD"[raw - 0x4C]); *r = 2; return 1; }
-    if (raw >= 0x50 && raw <= 0x59 && d[1] >= 3) { W8(a[1], 0x9B); W8(a[1] + 1, '0' + raw - 0x50); W8(a[1] + 2, '~'); *r = 3; return 1; }
-    if (!ch || !d[1]) return 1;
-    if (raw == 0x44) ch = 13;
-    if (q & 7) { static const char lo[] = "`1234567890-=\\[];',./", up[] = "~!@#$%^&*()_+|{}:\"<>?"; char *p = strchr(lo, ch); if (p) ch = up[p - lo]; else if (ch >= 'a' && ch <= 'z') ch -= 32; }
-    W8(a[1], ch); *r = 1;
-    return 1;
-}
-static int cia_lib(Cpu *c, int n, int off, u32 *r) {
-    u32 *d = c->d, *a = c->a, port = n ? 0xBFDD00 : 0xBFED01;
-    *r = 0;
-    switch (off) {
-    case 6: { int b = d[0] & 7; if (b > 4) return 1; if (D.icr[n][b]) { *r = D.icr[n][b]; return 1; } D.icr[n][b] = a[1]; hw_write(port, 0x80 | 1 << b, 1); hw_write(0xDFF09A, n ? 0xA000 : 0x8008, 2); return 1; }
-    case 12: if ((d[0] & 7) < 5) { D.icr[n][d[0] & 7] = 0; if (n || (d[0] & 7) != 3) hw_write(port, 1 << (d[0] & 7), 1); } return 1;
-    case 18: hw_write(port, d[0], 1); return 1;
-    case 24: return 1;
-    }
-    return 0;
-}
-int dos_call(Cpu *c, int lib, int off, u32 id, u32 *r) {
-    switch (lib) {
-    case L_DOS: return dos_lib(c, off, id, r);
-    case L_GFX: return gfx_lib(c, off, id, r);
-    case L_INT: return int_lib(c, off, id, r);
-    case L_CIAA: case L_CIAB: return cia_lib(c, lib == L_CIAB, off, r);
-    case L_MISC: return misc_lib(c, off, r);
-    }
-    return 0;
-}
+#include "dosgui.h"

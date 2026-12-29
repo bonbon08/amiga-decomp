@@ -1014,6 +1014,7 @@ static void draw_to(int x) {
 static struct { u32 pc; int run, wait; u16 w1, w2; } cop;
 static void reg_write(int r, u16 v, int copper);
 
+static int cop_locked(int r) { return r < 0x40 || (r < 0x80 && !(REG(0x02E) & 2)); }
 static void copper_line(void) {
     int h = 0;
     while (cop.run && h < 0xE4) {
@@ -1033,7 +1034,7 @@ static void copper_line(void) {
         cop.pc += 4;
         if (!(a & 1)) {
             int r = a & 0x1FE;
-            if (r < 0x40 || (r < 0x80 && !(REG(0x02E) & 2))) { if (r < 0x40 || !(REG(0x02E) & 2)) { cop.run = 0; return; } }
+            if (cop_locked(r)) { cop.run = 0; return; }
             h += 4;
             /* geschrieben wird im zweiten Zugriff des Befehls, also bei h - 4; der Farbwechsel ist bei Spalte 2 * (h - 4) zu sehen */
             if (!fetched && h - 4 > (REG(DDFSTRT) & 0xFC)) fetch_line();
@@ -1045,7 +1046,11 @@ static void copper_line(void) {
             h += 4;
             if (b & 1) {           /* SKIP */
                 int vm = (b >> 8 & 0x7F) | 0x80, y = vpos & vm & 0xFF, want = a >> 8 & vm;
-                if (y > want || (y == want && (h & b & 0xFE) >= (a & b & 0xFE))) cop.pc += 4;
+                if (y > want || (y == want && (h & b & 0xFE) >= (a & b & 0xFE))) {
+                    u16 next = chip16(cop.pc);       /* ein uebersprungenes Schreiben auf gesperrte Register haelt trotzdem an */
+                    cop.pc += 4;
+                    if (!(next & 1) && cop_locked(next & 0x1FE)) { cop.run = 0; return; }
+                }
             } else if (a == 0xFFFF && b == 0xFFFE) { cop.run = 0; return; }
             else cop.wait = 1;
         }

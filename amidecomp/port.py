@@ -244,7 +244,8 @@ def build(exe: Path, layers: list[recomp.Layer], embed: str | None = None, sdl_c
     units = {n: (RUNTIME / n).read_text() for n in SOURCES}
     units["interp.c"] = m68k2c.interpreter_source()
     units |= tr.units()
-    build_id = hashlib.sha256("\0".join(units[n] for n in sorted(units)).encode()).hexdigest()[:16]
+    headers = [h.read_text() for h in sorted(RUNTIME.glob("*.h"))]
+    build_id = hashlib.sha256("\0".join([*(units[n] for n in sorted(units)), *headers]).encode()).hexdigest()[:16]
     units["embed.c"] = (embed or _embed_source({}, [])) + f"const unsigned long long build_id = 0x{build_id}ull;\n"
     exe.parent.mkdir(parents=True, exist_ok=True)
     if embed is None:

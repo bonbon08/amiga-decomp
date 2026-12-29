@@ -168,3 +168,68 @@ def test_files_persist(exe, tmp_path):
     assert ram[0x60000:0x60008] == b"GERETTET"
     assert ram[0x60010:0x60014] == bytes(4)
     assert adf.read_bytes() == before
+
+
+def program(tmp_path, code: bytes, data: bytes, fix: list[int], **files):
+    b = Builder(True)
+    b.d[12:12 + len(BOOT)] = BOOT
+    add(b, add(b, 880, "s"), "startup-sequence", b"prog\n")
+    add(b, 880, "prog", hunk_program(code, data, fix))
+    for name, inhalt in files.items():
+        add(b, 880, name, inhalt)
+    (tmp_path / "a.adf").write_bytes(b.bytes())
+    return tmp_path / "a.adf"
+
+
+def open_lib(name_at: int, fix: list[int], code: bytes) -> bytes:
+    fix.append(len(code) + 6)
+    return code + bytes.fromhex("2c78000443f9") + struct.pack(">I", name_at) + bytes.fromhex("70004eaefdd82c40")
+
+
+def test_bltclear_rows_and_close(exe, tmp_path):
+    """BltClear zeilenweise nimmt nur 6 Bit Worte (sonst loescht Eye of the Beholder sich selbst); Close laesst d1 leer."""
+    data, fix = b"dos.library\0graphics.library\0datei\0", []
+    code = open_lib(0, fix, b"")
+    fix.append(len(code) + 2)
+    code += bytes.fromhex("223c") + struct.pack(">I", 29) + bytes.fromhex("243c000003ed4eaeffe2 2200 4eaeffdc 23c100070000".replace(" ", ""))
+    code += bytes.fromhex("207c00060000 303c03ff 20fcffffffff 51c8fff8".replace(" ", ""))                 # 4096 Byte fuellen
+    code = open_lib(12, fix, code)
+    code += bytes.fromhex("227c00060000 203c0002e010 7202 4eaefed4 60fe".replace(" ", ""))
+    run(exe, program(tmp_path, code, data, fix, datei=b"x"), "--frames", 60, "--dump", tmp_path / "ram")
+    ram = (tmp_path / "ram").read_bytes()
+    assert ram[0x70000:0x70004] == bytes(4)
+    assert ram[0x60000:0x60020] == bytes(32) and ram[0x60020:0x61000] == b"\xff" * 0xFE0
+
+
+def test_second_task_and_state(exe, tmp_path):
+    """AddTask: der zweite Task kommt dran, waehrend der erste auf das Bild wartet, auch nach dem Laden eines Stands."""
+    task, data, fix = 0x71000, b"graphics.library\0", []
+    code = open_lib(0, fix, b"") + bytes.fromhex("2a4e")                                                # a5 = graphics
+    for at, v in ((task + 54, 0x73000), (task + 58, 0x72000), (task + 62, 0x73000)):
+        code += struct.pack(">HII", 0x23FC, v, at)
+    code += bytes.fromhex("33fc0100") + struct.pack(">I", task + 8)                                       # ln_Type = Task, Pri 0
+    code += bytes.fromhex("2c780004 227c00071000 45fa0016 97cb 4eaefee6 2c4d 52b900070000 4eaefef2 60f4".replace(" ", ""))
+    code += bytes.fromhex("52b900070004 60f8".replace(" ", ""))                                         # der zweite zaehlt nur
+    d = program(tmp_path, code, data, fix)
+    run(exe, d, "--frames", 90, "--dump", tmp_path / "ganz")
+    run(exe, d, "--frames", 60, "--save-state", tmp_path / "st")
+    run(exe, d, "--frames", 30, "--load-state", tmp_path / "st", "--dump", tmp_path / "rest")
+    ram = (tmp_path / "ganz").read_bytes()
+    one, two = struct.unpack(">2I", ram[0x70000:0x70008])
+    assert one > 30 and two > 1000
+    assert ram == (tmp_path / "rest").read_bytes()
+
+
+def test_skipped_copper_move_still_stops(exe, tmp_path):
+    """Ein uebersprungener MOVE in ein gesperrtes Register haelt den Copper trotzdem an (Rainbow Islands)."""
+    data, fix, cop = b"graphics.library\0", [], 0x70000
+    words = [0x0180, 0x00F, 0x5001, 0xFFFE, 0x4001, 0xFFFF, 0x0020, 0, 0x0180, 0xF00, 0xFFFF, 0xFFFE]
+    code = open_lib(0, fix, b"") + b"".join(struct.pack(">HHI", 0x33FC, w, cop + i * 2) for i, w in enumerate(words))
+    code += struct.pack(">HII", 0x23FC, cop, 0xDFF080) + bytes.fromhex("33fc8380 00dff096 60fe".replace(" ", ""))
+    d = program(tmp_path, code, data, fix)
+    (tmp_path / "b").mkdir()
+    run(exe, d, "--frames", 110, "--every", 100, "--shots", tmp_path / "b")
+    _, size, _, px = sorted((tmp_path / "b").glob("*.ppm"))[-1].read_bytes().split(b"\n", 3)
+    w, h = map(int, size.split())
+    mid = [px[(y * w + w // 2) * 3:][:3] for y in (h // 4, h // 2, h - 20)]
+    assert all(p[2] > 200 and p[0] < 50 for p in mid)

@@ -3,7 +3,8 @@
 **Deutsch** | [English](COMPATIBILITY.en.md) · [Zurück zur README](../README.md)
 
 Stand: 29. Dezember 2026. Geprüft wurde ohne Fenster mit Eingabeskripten und anhand der Bilder, nicht durchgespielt. „Geprüft“ heißt: Der übersetzte
-Code wurde stichprobenweise Block für Block gegen den Interpreter gerechnet, ohne eine Abweichung.
+Code wurde stichprobenweise Block für Block gegen den Interpreter gerechnet, ohne eine Abweichung. Das gilt für die Rechenergebnisse;
+Blenden und Ladezeiten können sich gegenüber dem Interpreter um einige Bilder verschieben.
 
 | Spiel | Vorlage | Ergebnis | Nach C übersetzt |
 |---|---|---|---|

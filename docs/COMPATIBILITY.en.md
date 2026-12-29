@@ -3,7 +3,8 @@
 [Deutsch](COMPATIBILITY.md) | **English** · [Back to the README](../README.en.md)
 
 As of 29 December 2026. Games were checked without a window, using input scripts and screenshots; none was played through. "Verified" means that samples
-of the translated code were compared block by block with the interpreter, without a single deviation.
+of the translated code were compared block by block with the interpreter, without a single deviation. This covers the
+results of the calculations; fades and loading times can shift by a few frames compared with the interpreter.
 
 | Game | Source | Result | Translated to C |
 |---|---|---|---|

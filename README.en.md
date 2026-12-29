@@ -6,6 +6,7 @@ Takes Amiga disks apart and translates games that bring their own loader into na
 
 - **Translate:** 68000 code becomes C and runs on a purpose-built Amiga runtime, without a Kickstart ROM. Samples can be verified against the interpreter.
 - **Refresh:** higher resolution, edge smoothing, your own graphics packs and, with a matching profile, widescreen.
+- **Play:** start menu with a running demo, save states, up to eight controllers, network multiplayer.
 - **Take apart:** files, graphics (PNG), music and sounds (WAV, MOD), assembly and pseudo-C via Ghidra.
 - **Originals:** also reads raw flux dumps (`.scp`).
 
@@ -36,7 +37,7 @@ Code that was not reached while playing is run by the interpreter. Further runs 
 
 | Page | Contents |
 |---|---|
-| [Translating games to C](docs/GAMES.en.md) | translator, controls, several disks, originals, single file, AGA |
+| [Translating games to C](docs/GAMES.en.md) | translator, controls, network play, several disks, originals, single file, AGA |
 | [Remaster options](docs/REMASTER.en.md) | resolution, smoothing, graphics packs, widescreen profiles |
 | [Taking disks apart](docs/ANALYSIS.en.md) | files, graphics, sound, unpackers, assembly, pseudo-C |
 | [Tested games](docs/COMPATIBILITY.en.md) | what runs and what does not |

@@ -7,8 +7,11 @@ laufen nur, wenn das Programm wirklich dorthin springt.
 """
 from __future__ import annotations
 
+import multiprocessing
+import os
 import re
 import struct
+from concurrent.futures import ProcessPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
@@ -196,14 +199,52 @@ class Explorer:
                     drain()
 
 
+def _needed(path: Path, e: Explorer):
+    """Alle Abbilder; bei AGA (Hunderte je Lauf, 10 MB) nur die, nach denen Code ausgetauscht wird, und das letzte."""
+    if not e.aga:
+        yield from snapshots(path, e.size)
+        return
+    code: dict[int, list[int]] = {}
+    for a in e.seen:
+        code.setdefault(a >> 8, []).append(a)
+    kept = None
+    for ram, have in snapshots(path, e.size):
+        if kept:
+            old, known = kept
+            gone = 0
+            for p, addrs in code.items():
+                at = p << 8
+                if p < len(known) and known[p] and old[at:at + 256] != ram[at:at + 256]:
+                    gone += sum(old[a:a + 2] != ram[a:a + 2] and any(old.startswith(f[:2], a) for f in e.seen[a]) for a in addrs)
+            if gone >= 8:                       # einzelne Aenderungen sind Variablen oder schon im Protokoll
+                yield kept
+        kept = bytearray(ram), bytearray(have)
+    if kept:
+        yield kept
+
+
+def _explore_file(job) -> dict[int, set[bytes]]:
+    seen, path, aga = job
+    e = Explorer(seen, aga)
+    for ram, have in _needed(path, e):
+        e.snapshot(ram, have)
+    return e.found
+
+
 def explore(traces: str, images: list[Path], aga: bool = False) -> str:
     seen: dict[int, set[bytes]] = {}
     for line in traces.splitlines():
         a, _, b = line.partition(" ")
         if b and a not in "!*":
             seen.setdefault(int(a, 16), set()).add(bytes.fromhex(b))
-    e = Explorer(seen, aga)
-    for path in images:
-        for ram, have in snapshots(path, e.size):
-            e.snapshot(ram, have)
-    return e.lines()
+    total = Explorer(seen, aga)
+    jobs = [(seen, p, aga) for p in sorted(images, key=lambda p: -p.stat().st_size)]
+    if len(jobs) < 2:
+        results = map(_explore_file, jobs)
+    else:
+        with ProcessPoolExecutor(min(len(jobs), os.cpu_count() or 1), multiprocessing.get_context("fork")) as pool:
+            results = list(pool.map(_explore_file, jobs))
+    for found in results:
+        for a, forms in found.items():
+            total.found.setdefault(a, set()).update(forms)
+    return total.lines()

@@ -9,7 +9,7 @@ Blenden und Ladezeiten können sich gegenüber dem Interpreter um einige Bilder 
 | Spiel | Vorlage | Ergebnis | Nach C übersetzt |
 |---|---|---|---|
 | Turrican II | ADF und Original (erweitertes ADF) | läuft, alle fünf Welten, mit Breitbild | ja, geprüft |
-| Turrican 2 AGA 1.20 | 3 ADF | läuft, alle fünf Welten | nein, nur Interpreter |
+| Turrican 2 AGA 1.20 | 3 ADF | läuft, alle fünf Welten | ja, geprüft |
 | Lotus Esprit Turbo Challenge | Original (SCP) | läuft bis ins Rennen | ja, geprüft |
 | Lotus Turbo Challenge 2 | ADF | läuft bis ins Rennen | ja, geprüft |
 | Lotus 3 | 2 ADF | läuft nach der Frage nach einem Wort im Handbuch bis ins Rennen; Diskette 2 kommt von selbst | ja, geprüft |
@@ -21,6 +21,23 @@ Blenden und Ladezeiten können sich gegenüber dem Interpreter um einige Bilder 
 | Dune II | 5 ADF | läuft bis aufs Schlachtfeld; Speichern und Laden geprüft | ja, geprüft |
 | Formula 1 Grand Prix (Tynesoft) | ADF | läuft bis ins Rennen | ja, geprüft |
 | Bubble Bobble | ADF | läuft, auch zu zweit. Vorspann geht von selbst weiter. F1 ist Pause | ja, geprüft |
+
+## Wie viel übersetzt ist
+
+Gemessen mit Zufallsspielern, deren Eingaben beim Lernen nie vorkamen, vier bis zehn Läufe je Spiel, bei Turrican in der ausgelieferten Einstellung mit Breitbild. Gezählt sind die Befehle, die noch der Interpreter ausführt:
+
+| Spiel | Interpretierte Befehle je Lauf |
+|---|---|
+| Bubble Bobble, Dune, Formula 1, Lemmings, Lotus 1, Lotus 2, Pinball Fantasies | 0 |
+| Dune II | höchstens 27 |
+| Turrican II (ADF und Original) | höchstens 216 |
+| Lotus 3 | höchstens 11 |
+| Pinball Dreams | höchstens 509 |
+| Lemmings 2 | meist 0, einmal 4.142 |
+| Turrican 2 AGA | bis etwa 11.000 von rund 800 Millionen |
+
+Das ist keine Garantie: Wer weiter kommt als die Messläufe, kann auf Code treffen, der noch nie im Speicher lag. Den führt der Interpreter aus, im Spiel
+merkt man davon nichts. Weitere Messläufe übersetzen auch ihn.
 
 ## Was zu erwarten ist
 

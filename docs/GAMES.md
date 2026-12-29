@@ -17,6 +17,8 @@ Das Ergebnis ist ein Linux-Programm (SDL2) samt lesbarem `code.c`. Kickstart wir
   der Speicher genau die Bytes enthält, aus denen sie entstanden sind. Sonst springt der Interpreter ein.
 - **Lernen:** Ein Messlauf schreibt mit, welche Befehle ausgeführt wurden. Weitere Läufe mit demselben
   Ausgabeordner ergänzen das Gelernte.
+- **Suchen:** Aus Speicherabbildern des Messlaufs verfolgt `explore.py` zusätzlich alle Sprünge, Tabellen und Zeiger und übersetzt
+  so auch Code, der noch nie an der Reihe war.
 
 Optionen des fertigen Programms: `--frames N` (ohne Fenster), `--shots DIR --every N`, `--wav DATEI`,
 `--dump-sounds DIR`, `--no-picture`, `--save-state DATEI`, `--load-state DATEI`, `--autofire N` (Schüsse je Sekunde),
@@ -38,6 +40,29 @@ die Amiga-Maus mit Pfeiltasten oder Controller.
 wurde er bisher benutzt. Die Steuerung merkt sich das Programm je Spiel.
 
 Grenzen: Startet eine Diskette über AmigaDOS, übernimmt ein kleiner Nachbau (Dateien, Startdatei, Fenster- und Grafikaufrufe, soweit die getesteten Spiele sie brauchen). Workbench-Programme laufen nicht. OCS/PAL, 1 MB Chip-RAM, CPU-Zeit auf Rasterzeilen genau, keine Kollisionsregister.
+
+## Startmenü
+
+Das fertige Programm beginnt mit einem Menü: Spielen, Stand laden, Mehrspieler im Netzwerk, Einstellungen, Beenden. Dahinter läuft das Spiel als Vorführung.
+Bringt ein Profil Varianten mit (Zeile `variant`), steht dort auch eine Auswahl, etwa die Tische von Pinball Fantasies. `--play` startet ohne Menü, dauerhaft geht
+das mit „Startmenü beim Start“ in den Einstellungen. „Zum Startmenü“ im F12-Menü führt zurück.
+
+Die Vorführung ist ein Eingabeskript aus `amidecomp/demos/` mit den Zeilen `BILD start` und `BILD end`. `bundle` und `aga` spielen beim Bauen bis `start` und legen den
+Speicherstand ins Programm. Ohne Skript läuft das Spiel im Hintergrund ohne Eingaben von vorn.
+
+## Mehrspieler im Netzwerk
+
+Einer öffnet im Startmenü unter „Mehrspieler im Netzwerk“ ein Spiel, die anderen finden es im selben Netz in der Liste oder geben die Adresse ein. Bis zu vier Rechner
+können mitspielen. Kennt das Spiel nur einen Spieler, steuern alle gemeinsam.
+
+- Alle brauchen **dieselbe Programmdatei**; abweichende Fassungen werden abgelehnt.
+- Auf jedem Rechner läuft das ganze Spiel, übertragen werden nur die Eingaben. Je nach Leitung kommen sie einige Bilder verzögert an. Alle 100 Bilder
+  werden die Speicher verglichen; weicht einer ab, bekommt er den Stand des Gastgebers.
+- Ein Netzwerkspiel beginnt immer von vorn, ohne Speicherstände und ohne eigene Spielstände auf Diskette.
+- Übers Internet muss der Gastgeber TCP-Port 46464 weiterleiten. Die Suche in der Liste (UDP, gleiche Nummer) geht nur im eigenen Netz.
+- Die Verbindung ist **nicht verschlüsselt** und hat kein Passwort. Nur mit Leuten spielen, denen du vertraust, und den Port danach wieder schließen.
+
+Ohne Fenster: `--net-host ANZAHL`, `--net-join ADRESSE`, `--net-port PORT`. Getestet ist das bisher auf einem Rechner, auch mit künstlich verzögerter Leitung, aber noch nicht zwischen zwei Rechnern.
 
 ## Speichern auf Diskette
 
@@ -62,6 +87,7 @@ Adressen und Bytes sind hexadezimal. Regeln mit Adressen gelten nur, solange der
 | `savedisk NAME` | Spielstanddiskette für Spiele, die über AmigaDOS speichern |
 | `type TEXT` | Frage in der AmigaDOS-Konsole beantworten (je Zeile eine) |
 | `nodisks` | niemand muss Disketten wechseln: Zeile im Menü entfällt |
+| `variant REIHENFOLGE NAME` | Auswahl im Startmenü: Reihenfolge der Disketten, zum Beispiel `132` |
 | `nowide TEXT` | warum es kein Breitbild gibt |
 
 Die Zeilen für Breitbild stehen unter [Remaster-Optionen](REMASTER.md).
@@ -103,4 +129,5 @@ amidecomp aga disk1.adf disk2.adf disk3.adf -o spiel     # eine Programmdatei, D
 ```
 
 Nachgebildet wird ein Amiga 1200 mit 68020, 2 MB Chip- und 8 MB Fast-RAM, 8 Bitebenen und 24-Bit-Farben. Diese Variante
-läuft im Interpreter, ohne Übersetzung nach C und ohne Remaster-Optionen. Getestet mit Turrican 2 AGA 1.20 (alle fünf Welten).
+hat keine Remaster-Optionen. Ohne `--learned` läuft alles im Interpreter; mit Messläufen (`./spiel --frames N --input lauf.txt --learn ORDNER/learn/1.txt`,
+danach neu bauen mit `--learned ORDNER`) wird auch der 68020-Code übersetzt. Viele Läufe machen den Bau langsam und die Datei groß. Getestet mit Turrican 2 AGA 1.20 (alle fünf Welten).

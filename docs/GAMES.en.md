@@ -17,6 +17,8 @@ The result is a Linux program (SDL2) together with a readable `code.c`. No Kicks
   exactly the bytes they were made from. Otherwise the interpreter takes over.
 - **Learning:** a recording run logs which instructions were executed. Further runs with the same output
   folder add to what was learned.
+- **Searching:** `explore.py` also follows all jumps, tables and pointers in memory snapshots of the recording run and so
+  translates code that has never been executed.
 
 Options of the finished program: `--frames N` (no window), `--shots DIR --every N`, `--wav FILE`,
 `--dump-sounds DIR`, `--no-picture`, `--save-state FILE`, `--load-state FILE`, `--autofire N` (shots per second),
@@ -41,6 +43,29 @@ used it so far. The controls are remembered per game.
 Limits: if a disk boots through AmigaDOS, a small recreation takes over (files, startup script, window and graphics calls as far as the tested games need them). Workbench programs do not run. OCS/PAL, 1 MB chip RAM, CPU timing accurate to raster lines,
 no collision registers.
 
+## Start menu
+
+The finished program opens with a menu (in German): play, load a state, network multiplayer, settings, quit. The game runs behind it as a demo. If a profile
+has variants (line `variant`), there is also a choice, such as the tables of Pinball Fantasies. `--play` starts without the menu; "Startmenü beim Start" in the settings
+turns it off for good. "Zum Startmenü" in the F12 menu leads back.
+
+The demo is an input script from `amidecomp/demos/` with the lines `FRAME start` and `FRAME end`. `bundle` and `aga` play up to `start` while building and put the
+saved state into the program. Without a script the game runs in the background from the beginning, with no input.
+
+## Network multiplayer
+
+One player opens a game under "Mehrspieler im Netzwerk" in the start menu; the others find it in the list on the same network or type in the address. Up to four computers
+can take part. If the game only knows one player, everybody controls it together.
+
+- Everybody needs **the same program file**; other versions are refused.
+- The whole game runs on every computer and only the inputs are sent. Depending on the line they arrive a few frames late. Memory is compared every
+  100 frames; a computer that differs receives the host's state.
+- A network game always starts from the beginning, without save states and without your own saves on disk.
+- Over the internet the host has to forward TCP port 46464. The list (UDP, same number) only works on the local network.
+- The connection is **not encrypted** and has no password. Only play with people you trust, and close the port afterwards.
+
+Without a window: `--net-host COUNT`, `--net-join ADDRESS`, `--net-port PORT`. So far this has been tested on a single computer, including an artificially slow line, but not yet between two computers.
+
 ## Saving to disk
 
 Whatever a game writes to disk (saved games, high scores) goes to `~/.local/share/amidecomp/<id>/` and is there again at the next start. The image itself is
@@ -64,6 +89,7 @@ hexadecimal. Rules with addresses only apply while the processor is working in t
 | `savedisk NAME` | save disk for games that save through AmigaDOS |
 | `type TEXT` | answer a question in the AmigaDOS console (one per line) |
 | `nodisks` | nobody has to swap disks: removes the menu row |
+| `variant ORDER NAME` | choice in the start menu: order of the disks, for example `132` |
 | `nowide TEXT` | why there is no widescreen |
 
 The lines for widescreen are described under [Remaster options](REMASTER.en.md).
@@ -104,5 +130,6 @@ therefore not be passed on.
 amidecomp aga disk1.adf disk2.adf disk3.adf -o game      # one program file, disks in DF0 to DF3
 ```
 
-This recreates an Amiga 1200 with 68020, 2 MB chip and 8 MB fast RAM, 8 bitplanes and 24-bit colours. It runs in the
-interpreter, without translation to C and without the remaster options. Tested with Turrican 2 AGA 1.20 (all five worlds).
+This recreates an Amiga 1200 with 68020, 2 MB chip and 8 MB fast RAM, 8 bitplanes and 24-bit colours. It has no remaster
+options. Without `--learned` everything runs in the interpreter; with recording runs (`./game --frames N --input run.txt --learn FOLDER/learn/1.txt`,
+then build again with `--learned FOLDER`) the 68020 code is translated as well. Many runs make the build slow and the file large. Tested with Turrican 2 AGA 1.20 (all five worlds).

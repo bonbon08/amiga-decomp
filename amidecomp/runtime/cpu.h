@@ -37,6 +37,7 @@ extern u8 codepage[(RAM_SIZE >> 8) + 1]; /* 1: Seite enthaelt uebersetzten Code 
 u32 hw_read(u32 a, int size);
 void hw_write(u32 a, u32 v, int size);
 void code_written(u32 a, int size);
+extern u8 cpu_trace, cpu_vector;         /* Trace-Bit im Statusregister; Nummer der letzten Ausnahme */
 void hw_reset(Cpu *c);
 void interp_step(Cpu *c);
 void exception(Cpu *c, int vec);

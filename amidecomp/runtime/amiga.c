@@ -220,9 +220,41 @@ static void put_mfm(u8 *out, const u8 *in, int n, u8 *prev) { /* ungerade, dann 
 #define RAW_BIT 14                       /* CPU-Takte je MFM-Bit (2 Mikrosekunden) */
 /* Stelle unter dem Kopf. Waehrend einer Uebertragung laeuft die Diskette schneller (turbo_disk), dazwischen in echter
    Geschwindigkeit: viele Lader lesen erst einen Sektorkopf und erwarten danach genau den naechsten Sektor. */
+/* Kopierschutzspuren mit wechselnder Bitdichte (Anhang DICHTE01): Zeitpunkt in Takten zu Beginn je 1024 Bits */
+static u32 dens_at[TRACK_MAX / 128 + 2], dens_n;
+static u32 bit_time(u32 p) { return dens_at[p >> 10] + (u64)(dens_at[(p >> 10) + 1] - dens_at[p >> 10]) * (p & 1023) / 1024; }
+static u32 time_bit(u32 t) {
+    u32 k = 0;
+    t %= bit_time(raw_bits);
+    while (dens_at[k + 1] <= t) k++;
+    return (k * 1024 + (u64)(t - dens_at[k]) * 1024 / (dens_at[k + 1] - dens_at[k])) % raw_bits;
+}
+static void load_density(int n, int t) {
+    const u8 *d = drive[n].data, *h = d;
+    u32 count = h[10] << 8 | h[11], at = 12 + count * 12;
+    dens_n = 0;
+    for (u32 i = 0; i < count && 24 + i * 12 < drive[n].size; i++) at += be32(h + 12 + i * 12 + 4);
+    if (at + 8 > drive[n].size || memcmp(d + at, "DICHTE01", 8)) return;
+    for (at += 8; at + 4 <= drive[n].size;) {
+        u32 k = d[at] << 8 | d[at + 1], m = d[at + 2] << 8 | d[at + 3];
+        at += 4;
+        if (at + m * 2 > drive[n].size) return;
+        if ((int)k == t && m) {
+            for (u32 i = 0; i < TRACK_MAX / 128 + 1; i++) {
+                u32 v = i < m ? d[at + i * 2] << 8 | d[at + i * 2 + 1] : 2000;
+                if (v < 1000 || v > 4000) v = 2000;
+                dens_at[i + 1] = dens_at[i] + v * 1024 * RAW_BIT / 2000;
+            }
+            dens_n = m;
+            return;
+        }
+        at += m * 2;
+    }
+}
 static u32 disk_pos(void) {
     u32 bits = raw_bits ? raw_bits : track_len * 8;
     u64 t = now();
+    if (raw_bits && dens_n) return time_bit(bit_time(dsk_pos % bits) + (t > dsk_pos_time ? (t - dsk_pos_time) % bit_time(bits) : 0));
     return (dsk_pos + (t > dsk_pos_time ? (t - dsk_pos_time) / RAW_BIT : 0)) % bits;
 }
 static u32 dsk_from;                     /* Beginn der laufenden Uebertragung, fuer einen Abbruch */
@@ -231,8 +263,19 @@ static void disk_moved(u32 from, u32 bit) { dsk_from = from; dsk_since = now(); 
 static void disk_abort(void) {           /* Kopf steht dort, wo die Uebertragung gerade war */
     u64 t = now();
     if (!dsk_done || t >= dsk_done) return;
-    dsk_pos = dsk_from + (t - dsk_since) * 2 / (turbo_disk ? raw_bits ? 4 : 3 : 2 * RAW_BIT);
+    if (raw_bits && dens_n) dsk_pos = time_bit(bit_time(dsk_from % raw_bits) + (t - dsk_since) % bit_time(raw_bits));
+    else dsk_pos = dsk_from + (t - dsk_since) * 2 / (turbo_disk ? raw_bits ? 4 : 3 : 2 * RAW_BIT);
     dsk_pos_time = t;
+}
+/* Indeximpuls (FLG an CIA B) auf Spuren mit Dichtetabelle: genau dann, wenn der Spuranfang unter dem Kopf vorbeikommt */
+static u64 index_seen;
+static void index_sync(void) {
+    if (!raw_bits || !dens_n || !drive[track_key >> 8 & 3].motor) return;
+    u64 t = now(), turn = bit_time(raw_bits), at;
+    if (dsk_done && t < dsk_done) at = (bit_time(dsk_from % raw_bits) + (t - dsk_since)) % turn;
+    else at = (bit_time(dsk_pos % raw_bits) + (t > dsk_pos_time ? t - dsk_pos_time : 0)) % turn;
+    if (index_seen > t) index_seen = 0;                             /* aelterer Speicherstand geladen */
+    if (t >= at && t - at > index_seen + turn / 2) { index_seen = t - at; cia_irq(1, 4); }
 }
 static inline int raw_at(u32 p) { return track[p >> 3] >> (~p & 7) & 1; }
 static void build_track(int n, int t) {
@@ -249,6 +292,7 @@ static void build_track(int n, int t) {
         u32 bits = be32(drive[n].data + 12 + t * 12 + 8), got = have < TRACK_MAX ? have : TRACK_MAX;
         memcpy(track, drive[n].data + at, got);
         raw_bits = bits < got * 8 ? bits : got * 8;
+        load_density(n, t);
         if (raw_bits < 64) { raw_bits = 0; memset(track, 0xAA, sizeof track); }
         return;
     }
@@ -324,18 +368,18 @@ void amiga_before_save(void) { disk_feed(~0ull); }
 static void raw_dma(int words) {
     int sync = REG(ADKCON) & 0x400, on = !sync, n = 0;
     u32 p = disk_pos(), from = p, dst = PTR(DSKPTH), wait = 0, sh = 0;
-    u64 used = 0;
+    u64 used = 0, spent = 0;
     feed_dst = dst; feed_since = now();
     while (words) {
         sh = (sh << 1 | raw_at(p)) & 0xFFFF;
-        if (++p == raw_bits) p = 0;
+        if (++p == raw_bits) { p = 0; if (dens_n) spent += bit_time(raw_bits); }
         used++;
-        if (on && ++n == 16) { feed[feed_n].w = sh; feed[feed_n++].at = used * (turbo_disk ? 2 : RAW_BIT); dst += 2; n = 0; words--; }
+        if (on && ++n == 16) { feed[feed_n].w = sh; feed[feed_n++].at = dens_n ? spent + bit_time(p) - bit_time(from) : used * (turbo_disk ? 2 : RAW_BIT); dst += 2; n = 0; words--; }
         if (sync && sh == REG(DSKSYNC) && used >= 16) { if (!on) { on = 1; irq_raise(12); } n = 0; }
         if (!on && ++wait > raw_bits + 16) { dsk_done = 0; return; }       /* Marke fehlt: DMA beginnt nie */
     }
     set_ptr(DSKPTH, dst);
-    dsk_done = now() + used * (turbo_disk ? 2 : RAW_BIT) + 200;
+    dsk_done = now() + (dens_n ? spent + bit_time(p) - bit_time(from) : used * (turbo_disk ? 2 : RAW_BIT)) + 200;
     disk_moved(from, p);
 }
 static u16 raw_dskbytr(void) {
@@ -612,6 +656,11 @@ static u32 ham;
 
 static u32 rgb(u16 v) { return (v >> 8 & 15) * 0x110000 | (v >> 4 & 15) * 0x1100 | (v & 15) * 0x11; }
 
+static int mod_due;                      /* Bitebenen, deren Zeiger am Zeilenende noch das Modulo bekommen */
+static void add_modulo(void) {
+    for (int p = 0; p < mod_due; p++) set_ptr(BPL1PT + p * 4, PTR(BPL1PT + p * 4) + (i16)REG(p & 1 ? BPL2MOD : BPL1MOD));
+    mod_due = 0;
+}
 static void fetch_line(void) {
     fetched = 1;
     u16 con = REG(BPLCON0);
@@ -649,8 +698,9 @@ static void fetch_line(void) {
                 for (int i = 0; i < 16; i++, x += 2) if (d << i & 0x8000 && x < 1023) pix[x] |= 1 << p, pix[x + 1] |= 1 << p;
             }
         }
-        set_ptr(BPL1PT + p * 4, pt + (i16)REG(p & 1 ? BPL2MOD : BPL1MOD));
+        set_ptr(BPL1PT + p * 4, pt);
     }
+    mod_due = planes;
 }
 static void sprite_draw(int n, int x) {
     int att = n & 1 ? spr[n].ctl >> 7 & 1 : spr[n + 1].ctl >> 7 & 1;
@@ -774,8 +824,10 @@ static void copper_line(void) {
             int r = a & 0x1FE;
             if (r < 0x40 || (r < 0x80 && !(REG(0x02E) & 2))) { if (r < 0x40 || !(REG(0x02E) & 2)) { cop.run = 0; return; } }
             h += 4;
-            if (!fetched && h > (REG(DDFSTRT) & 0xFC)) fetch_line();
-            if (r >= 0x8E) draw_to(h * 2 + 5);
+            /* geschrieben wird im zweiten Zugriff des Befehls, also bei h - 4; der Farbwechsel ist bei Spalte 2 * (h - 4) zu sehen */
+            if (!fetched && h - 4 > (REG(DDFSTRT) & 0xFC)) fetch_line();
+            if (mod_due && (h - 4 > (REG(DDFSTOP) & 0xFC) + 8 || (r >= BPL1PT && r < BPL1PT + 32))) add_modulo();
+            if (r >= 0x8E) draw_to(h * 2 - 8);
             reg_write(r, b, 1);
         } else {
             cop.w1 = a; cop.w2 = b;
@@ -843,6 +895,7 @@ static void begin_line(void) {
     copper_line();
     /* DIW kann vom Copper in dieser Zeile gesetzt worden sein */
     if (!fetched) fetch_line();
+    add_modulo();
     draw_to(512);
     if (rm_scale) rm_line(vpos, pix, sprbuf, palette, diw_open, REG(DIWSTRT) & 0xFF, (REG(DIWSTOP) & 0xFF) | 0x100);
     audio_line();
@@ -938,6 +991,7 @@ static u16 reg_read(int r) {
 static u8 cia_read(int n, int r) {
     Cia *t = &cia[n];
     cia_sync();
+    if (n && r == 13) index_sync();
     switch (r) {
     case 0: return n ? (t->pra | ~t->ddra) : ciaa_pra();
     case 1: return n ? t->prb : t->prb | ~t->ddrb;
@@ -1070,7 +1124,7 @@ void amiga_state(State *s) {
     }
 }
 void amiga_state_loaded(void) {
-    track_key = -1; afill = 0; feed_n = feed_put = 0;
+    track_key = -1; afill = 0; feed_n = feed_put = 0; cpu_trace = 0;
     for (int c = 0; c < 128; c++) if (key_held[c]) key_event(c, 0);     /* beim Sichern gehaltene Tasten loslassen */
 }
 void amiga_frame(void) {
@@ -1081,10 +1135,11 @@ void amiga_frame(void) {
         cpu.cyc = cpu.debt = 0;
         clock += LINE_CYC;
         run_until(clock);
+        index_sync();
         if (rm_wide) rm_objects_poll();
     }
     vpos = 0;
-    if (frame_count % 10 == 0) for (int i = 0; i < 4; i++) if (drive[i].motor) cia_irq(1, 4);
+    if (!raw_bits || !dens_n) if (frame_count % 10 == 0) for (int i = 0; i < 4; i++) if (drive[i].motor) cia_irq(1, 4);
     if (rm_scale) rm_frame();
     if (dos_on) dos_picture();
     frame_count++;

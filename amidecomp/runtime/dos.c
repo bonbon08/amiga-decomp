@@ -885,14 +885,61 @@ static int dos_lib(Cpu *c, int off, u32 id, u32 *r) {
 /* -- graphics, intuition ----------------------------------------------- */
 /* Bildschirm: ViewPorts werden zu einer Copperliste, der Mauszeiger ist Sprite 0 */
 #define COP_WORDS 1024
-static u32 cop_at, cop_end;
+static u32 cop_at, cop_end; static int cop_past;      /* cop_past: Warten auf Zeile 255 ist schon eingetragen */
 static void cmove(int reg, u32 v) { if (cop_at + 4 <= cop_end) { W16(cop_at, reg); W16(cop_at + 2, v); cop_at += 4; } }
-static void cwait(int y) { if (cop_at + 8 <= cop_end) { if (y > 255) { W32(cop_at, 0xFFDFFFFE); cop_at += 4; } W16(cop_at, (y & 255) << 8 | 1); W16(cop_at + 2, 0xFFFE); cop_at += 4; } }
+static void cwait_at(int y, int h) {
+    if (cop_at + 8 > cop_end) return;
+    if (y > 255 && !cop_past) { W32(cop_at, 0xFFDFFFFE); cop_at += 4; cop_past = 1; }
+    W16(cop_at, (y & 255) << 8 | (h & 0xFE) | 1); W16(cop_at + 2, 0xFFFE); cop_at += 4;
+}
+static void cwait(int y) { cwait_at(y, 0); }
+/* Copperliste des Programms (UCopperListInit, CMove, CWait, CBump): CopIns zu 6 Bytes, Art 0 = Schreiben, 1 = Warten */
+static void ucop_init(u32 u, int n) {
+    u32 l = R32(u + 4);
+    if (n < 1) n = 1;
+    if (l && R16(l + 30) < n) { gap_free(R32(l + 12), R16(l + 30) * 6); gap_free(l, 34); l = 0; }
+    if (!l) {
+        if (!(l = get(34, 0))) return;
+        u32 b = get(n * 6, 0);
+        if (!b) { gap_free(l, 34); return; }
+        W32(l + 12, b); W16(l + 30, n); W32(u + 4, l);
+    }
+    W32(u + 8, l); W32(l + 16, R32(l + 12)); W16(l + 28, 0);
+}
+static void ucop_put(u32 u, int kind, u32 a, u32 b) {
+    if (!R32(u + 4)) ucop_init(u, 128);
+    u32 l = R32(u + 8);
+    if (!l || R16(l + 28) >= R16(l + 30)) return;
+    u32 at = R32(l + 16);
+    W16(at, kind); W16(at + 2, a); W16(at + 4, b);
+}
+static void ucop_bump(u32 u) {
+    u32 l = R32(u + 8);
+    if (!l || R16(l + 28) >= R16(l + 30)) return;
+    W16(l + 28, R16(l + 28) + 1); W32(l + 16, R32(l + 16) + 6);
+}
+static void ucop_free(u32 vp) {
+    u32 u = R32(vp + 20), l = u ? R32(u + 4) : 0;
+    if (l) { gap_free(R32(l + 12), R16(l + 30) * 6); gap_free(l, 34); }
+    if (u) { W32(u + 4, 0); W32(u + 8, 0); W32(vp + 20, 0); }
+}
+static void ucop_merge(u32 vp, int vs, int h, int lace) {
+    u32 u = R32(vp + 20), l = u ? R32(u + 4) : 0;
+    if (!l) return;
+    for (int i = 0, n = R16(l + 28); i < n; i++) {
+        u32 at = R32(l + 12) + i * 6;
+        int a = (i16)R16(at + 2), b = R16(at + 4);
+        if (!R16(at)) { cmove(a & 0x1FE, b); continue; }
+        if (lace) a /= 2;
+        if (a >= h) return;
+        cwait_at(vs + a, b);
+    }
+}
 static u32 colour(u32 vp, int i) { u32 cm = R32(vp + 4); return cm && i < R16(cm + 2) ? R16(R32(cm + 4) + i * 2) : 0; }
 static void build_view(u32 view) {
     u32 cl = R32(view + 4);
     if (!cl) { cl = get(16, 0); W32(cl + 4, get(COP_WORDS * 2, 2)); W32(view + 4, cl); }
-    cop_at = R32(cl + 4); cop_end = cop_at + COP_WORDS * 2 - 4;
+    cop_past = 0; cop_at = R32(cl + 4); cop_end = cop_at + COP_WORDS * 2 - 4;
     for (int i = 0; i < 8; i++) { u32 p = D.sprite[i] ? D.sprite[i] : D.blank; cmove(0x120 + i * 4, p >> 16); cmove(0x122 + i * 4, p); }
     for (u32 vp = R32(view); vp; vp = R32(vp)) {
         u32 ri = R32(vp + 36), bm = ri ? R32(ri + 4) : 0;
@@ -917,6 +964,7 @@ static void build_view(u32 view) {
         }
         cwait(vs);
         cmove(0x100, (modes & 0x8C00) | (depth & 7) << 12 | 0x200);
+        ucop_merge(vp, vs, h, lace);
         cwait(vs + h);
         cmove(0x100, 0x0200);
     }
@@ -1101,7 +1149,11 @@ static int gfx_lib(Cpu *c, int off, u32 id, u32 *r) {
     case 456: case 462: *r = d[0]; return 1;     /* OwnBlitter, DisownBlitter: aendern kein Register */
     case 492: *r = gap_alloc((d[0] + 15) / 16 * 2 * d[1], 2); return 1;
     case 498: gap_free(a[0], (d[0] + 15) / 16 * 2 * d[1]); return 1;
-    case 540: return 1;
+    case 366: ucop_bump(a[1]); return 1;
+    case 372: ucop_put(a[1], 0, d[0] & 0x1FE, d[1]); return 1;
+    case 378: ucop_put(a[1], 1, d[0], d[1]); return 1;
+    case 594: ucop_init(a[0], d[0] & 0xFFFF); *r = R32(a[0] + 4); return 1;
+    case 540: ucop_free(a[0]); return 1;
     case 564: if (a[0]) { if (R32(D.base[L_GFX] + 0x32) == R32(a[0] + 4)) load_view(0); gap_free(R32(a[0] + 4), COP_WORDS * 2); gap_free(a[0], 16); } return 1;
     case 570: *r = new_colours(d[0]); return 1;
     case 576: if (a[0]) gap_free(a[0], 8 + R16(a[0] + 2) * 2); return 1;

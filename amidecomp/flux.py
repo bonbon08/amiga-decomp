@@ -2,6 +2,8 @@
 
 Aufbau SCP: Kopf (16 Bytes), Tabelle mit 168 Spuradressen, je Spur "TRK" und je Umdrehung Dauer, Anzahl, Lage (little-endian);
 Messwerte big-endian in 25-ns-Schritten, 0 = Ueberlauf. UAE-1ADF: Kennung, Spurzahl, je Spur Art/Bytes/Bits, dann die Daten.
+Kopierschutzspuren (etwa Copylock) sind stellenweise dichter oder weiter beschrieben. Diese Spuren stehen zusaetzlich in einem
+Anhang, den andere Programme uebergehen: "DICHTE01", je Spur Nummer und Anzahl (16 Bit), dann ns je Bit fuer je 1024 Bits.
 """
 from __future__ import annotations
 
@@ -11,15 +13,18 @@ from array import array
 CELL = 2000.0           # ns je MFM-Bit auf einer DD-Diskette
 TRACKS = 160
 MAX_BITS = 16384 * 8 - 64
+WINDOW = 1024           # Bits je Dichtewert
+UNEVEN = 0.042          # ab dieser Abweichung nach oben und unten ist die Dichte Absicht und kein Gleichlauffehler
 
 
 class FluxError(Exception):
     pass
 
 
-def _bits(times: array, unit: float) -> tuple[str, int]:
-    """Flusswechsel nach Bits; ein einfacher Phasenregler folgt der Drehzahl. Dazu die Zahl der in MFM unzulaessigen Abstaende."""
+def _bits(times: array, unit: float) -> tuple[str, int, list[float]]:
+    """Flusswechsel nach Bits; ein einfacher Phasenregler folgt der Drehzahl. Dazu die Zahl der in MFM unzulaessigen Abstaende und die Zeit je Bit in Fenstern."""
     out, bad = [], 0
+    dense, bits, mark, spent, last = [], 0, 0, 0.0, 0.0
     cell, phase, carry = CELL, 0.0, 0
     ones = ["0" * n + "1" for n in range(16)]
     for v in times:
@@ -28,17 +33,32 @@ def _bits(times: array, unit: float) -> tuple[str, int]:
             continue
         t = (v + carry) * unit + phase
         carry = 0
+        spent += t - phase
         n = int(t / cell + 0.5) or 1
         err = t - n * cell
         phase = err * 0.5
         cell = min(CELL * 1.1, max(CELL * 0.9, cell + err / n * 0.05))
         bad += not 2 <= n <= 4
         out.append(ones[n - 1] if n <= 16 else "0" * (n - 1) + "1")
-    return "".join(out), bad
+        bits += n
+        if bits >= (len(dense) + 1) * WINDOW:
+            dense.append((spent - last) / (bits - mark))
+            last, mark = spent, bits
+    return "".join(out), bad, dense
 
 
-def scp_tracks(data: bytes) -> list[tuple[bytes, int]]:
-    """Je Spur (Bytes, Anzahl Bits) aus der saubersten Umdrehung; leere Spuren als (b"", 0)."""
+def _uneven(dense: list[float]) -> list[int]:
+    """Dichtewerte, wenn die Spur absichtlich ungleichmaessig ist, sonst leer."""
+    if len(dense) < 8:
+        return []
+    order, mean = sorted(dense), sum(dense) / len(dense)
+    if order[2] / mean > 1 - UNEVEN or order[-3] / mean < 1 + UNEVEN:
+        return []
+    return [round(v / mean * CELL) for v in dense]
+
+
+def scp_tracks(data: bytes, density: dict[int, list[int]] | None = None) -> list[tuple[bytes, int]]:
+    """Je Spur (Bytes, Anzahl Bits) aus der saubersten Umdrehung; leere Spuren als (b"", 0). `density` nimmt ungleichmaessige auf."""
     if data[:3] != b"SCP" or len(data) < 16 + 168 * 4:
         raise FluxError("keine SCP-Datei")
     if not data[5]:
@@ -60,12 +80,14 @@ def scp_tracks(data: bytes) -> list[tuple[bytes, int]]:
             raw = data[at + off:at + off + count * 2]
             if len(raw) != count * 2:
                 raise FluxError(f"Spur {t}: Datei ist abgeschnitten")
-            bits, bad = _bits(array("H", struct.unpack(f">{count}H", raw)), unit)
+            bits, bad, dense = _bits(array("H", struct.unpack(f">{count}H", raw)), unit)
             if best is None or bad < best[1]:
-                best = bits[:MAX_BITS], bad
+                best = bits[:MAX_BITS], bad, dense
             if not bad:
                 break
         bits = best[0]
+        if density is not None and (uneven := _uneven(best[2])):
+            density[t] = uneven
         size = -(-len(bits) // 16) * 2
         tracks.append((int(bits.ljust(size * 8, "0"), 2).to_bytes(size, "big") if bits else b"", len(bits)))
     return tracks
@@ -107,7 +129,7 @@ def dos_track(track: bytes, nbits: int, number: int) -> bytes | None:
     return b"".join(found[i] for i in range(11)) if len(found) == 11 else None
 
 
-def to_adf(tracks: list[tuple[bytes, int]]) -> bytes:
+def to_adf(tracks: list[tuple[bytes, int]], density: dict[int, list[int]] | None = None) -> bytes:
     """Gewoehnliches ADF, wenn alle Spuren AmigaDOS sind, sonst UAE-1ADF mit Rohdaten fuer die uebrigen."""
     dos = [dos_track(d, n, t) for t, (d, n) in enumerate(tracks)]
     if all(dos):
@@ -117,8 +139,12 @@ def to_adf(tracks: list[tuple[bytes, int]]) -> bytes:
     for sectors, (raw, n) in zip(dos, tracks):
         body.append(sectors or raw)
         head.append(struct.pack(">HHII", 0, 0 if sectors else 1, len(body[-1]), len(body[-1]) * 8 if sectors else n))
+    if density:
+        body.append(b"DICHTE01")
+        body += [struct.pack(f">HH{len(v)}H", t, len(v), *v) for t, v in sorted(density.items()) if not dos[t]]
     return b"".join(head + body)
 
 
 def convert(data: bytes) -> bytes:
-    return to_adf(scp_tracks(data))
+    density: dict[int, list[int]] = {}
+    return to_adf(scp_tracks(data, density), density)

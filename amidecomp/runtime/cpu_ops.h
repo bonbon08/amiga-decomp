@@ -104,7 +104,7 @@ static inline void divs(Cpu *c, int r, u16 v) {
     c->d[r] = (u32)m << 16 | (u16)q; c->n = q < 0; c->z = !q; c->v = 0;
 }
 static inline u16 get_sr(Cpu *c) {
-    return c->s << 13 | c->imask << 8 | c->x << 4 | c->n << 3 | c->z << 2 | c->v << 1 | c->c;
+    return (cpu_trace ? 0x8000 : 0) | c->s << 13 | c->imask << 8 | c->x << 4 | c->n << 3 | c->z << 2 | c->v << 1 | c->c;
 }
 static inline void set_ccr(Cpu *c, u32 v) {
     c->x = v >> 4 & 1; c->n = v >> 3 & 1; c->z = v >> 2 & 1; c->v = v >> 1 & 1; c->c = v & 1;

@@ -28,7 +28,7 @@ Tastatur und Controller frei belegen (zwei Tasten je Aktion, Belegung je Control
 Remaster-Optionen, Lautstärke und Tonausgabe wählen. Controller dürfen im Betrieb ein- und ausgesteckt werden. Gespeichert wird in
 `~/.config/amidecomp/einstellungen.txt`; die Bildoptionen dort gehen denen der Befehlszeile vor.
 
-Grenzen: Disketten, die AmigaDOS oder Workbench brauchen, laufen nicht. OCS/PAL, 1 MB Chip-RAM, CPU-Zeit auf Rasterzeilen genau, keine Kollisionsregister, Schreiben auf
+Grenzen: Startet eine Diskette über AmigaDOS, übernimmt ein kleiner Nachbau (Dateien, Startdatei, Fenster- und Grafikaufrufe, soweit die getesteten Spiele sie brauchen). Workbench-Programme laufen nicht. OCS/PAL, 1 MB Chip-RAM, CPU-Zeit auf Rasterzeilen genau, keine Kollisionsregister, Schreiben auf
 Diskette wird nur quittiert.
 
 ## Mehrere Disketten und Originale
@@ -42,11 +42,11 @@ Verlangt ein Spiel eine Diskette in DF0, wechselt man sie im F12-Menü unter „
 `BILD disk NUMMER 0`. Bis zu zwölf Disketten sind möglich.
 
 `flux` nimmt je Spur die sauberste Umdrehung. Spuren im AmigaDOS-Format werden zu Sektoren, alle anderen bleiben bitgenau erhalten
-(`UAE-1ADF`, das auch andere Emulatoren lesen). Bitlaufzeiten werden nicht gespeichert; Schutzverfahren, die sie messen, scheitern.
+(`UAE-1ADF`, das auch andere Emulatoren lesen). Schwankt die Bitdichte einer Spur absichtlich (etwa bei Copylock), steht ihr Verlauf in einem Anhang der Datei, und die Laufzeit liest die Spur in echter Geschwindigkeit.
 
 ## Eingabeskripte
 
-Eine Zeile je Ereignis: `BILD joy1 BITS`, `BILD key CODE 1|0`, `BILD disk NUMMER 0`. Fünfzig Bilder sind eine Sekunde.
+Eine Zeile je Ereignis: `BILD joy1 BITS`, `BILD key CODE 1|0`, `BILD mouse DX DY`, `BILD disk NUMMER 0`. Fünfzig Bilder sind eine Sekunde.
 Joystick-Bits: 1 hoch, 2 runter, 4 links, 8 rechts, 16 Feuer, 32 zweiter Knopf; `joy0` ist der Mausanschluss. Tastencodes sind die des Amiga.
 
 ## Alles in einer Datei

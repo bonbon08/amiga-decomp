@@ -12,20 +12,21 @@ Blenden und Ladezeiten können sich gegenüber dem Interpreter um einige Bilder 
 | Turrican 2 AGA 1.20 | 3 ADF | läuft, alle fünf Welten | nein, nur Interpreter |
 | Lotus Esprit Turbo Challenge | Original (SCP) | läuft bis ins Rennen | ja, geprüft |
 | Lotus Turbo Challenge 2 | ADF | läuft bis ins Rennen | ja, geprüft |
-| Lotus 3 | 2 ADF | Menüs, Auto- und Streckenwahl; Rennen nicht geprüft. Diskette 2 im F12-Menü einlegen | ja, geprüft |
+| Lotus 3 | 2 ADF | läuft bis ins Rennen. Diskette 2 im F12-Menü einlegen | ja, geprüft |
 | Pinball Dreams | 2 ADF | läuft bis an den Tisch | ja, geprüft |
-| Pinball Fantasies | 3 ADF | läuft bis an den Tisch, lädt so langsam wie das Original | nicht geprüft |
-| Lemmings | Original (2 SCP) | Vorspann und Titel, danach schwarz: Kopierschutz | nein |
-| Lemmings 2 | Original (3 SCP) | lädt sein Programm, stürzt dann ab | nein |
-| Dune | 3 ADF | startet nicht: braucht AmigaDOS | nein |
-| Dune II | 5 ADF | startet nicht: braucht AmigaDOS | nein |
-| Formula 1 Grand Prix (Tynesoft) | ADF | startet nicht: braucht AmigaDOS | nein |
-| Bubble Bobble | ADF | startet nicht: braucht AmigaDOS | nein |
+| Pinball Fantasies | 3 ADF | läuft bis an den Tisch, lädt so langsam wie das Original | ja, geprüft |
+| Lemmings | Original (2 SCP) | läuft bis in den Level, Kopierschutz (Copylock) wird mit nachgebildet | ja, geprüft |
+| Lemmings 2 | Original (3 SCP) | läuft bis in den Level | ja, geprüft |
+| Dune | 3 ADF | Vorspann, danach die Frage nach einer Seite im Handbuch; weiter nicht geprüft | ja, geprüft |
+| Dune II | 5 ADF | läuft bis aufs Schlachtfeld | ja, geprüft |
+| Formula 1 Grand Prix (Tynesoft) | ADF | läuft bis ins Rennen | ja, geprüft |
+| Bubble Bobble | ADF | läuft, zwei Runden gesehen. F1 ist Pause | ja, geprüft |
 
 ## Was zu erwarten ist
 
 - **Gute Aussichten:** Spiele mit eigenem Lader, die Kickstart nach dem Start nicht mehr brauchen.
-- **Läuft nicht:** alles, was Dateien über AmigaDOS lädt oder Workbench braucht. `amidecomp info` zeigt, ob eine Diskette ein Dateisystem hat;
-  das ist ein Hinweis, aber kein Beweis.
-- **Läuft nicht:** Kopierschutz, der Bitlaufzeiten misst oder den Einzelschrittmodus der CPU benutzt (Copylock).
+- **Kommt darauf an:** Spiele, die über AmigaDOS laden. Nachgebildet ist, was die Spiele oben brauchen. Fehlende Aufrufe stehen in der Konsole
+  („nicht nachgebildet“).
+- **Kopierschutz auf der Diskette** braucht ein Abbild des Originals (SCP), das `amidecomp flux` umwandelt. Geprüft ist nur der von Lemmings.
+- **Läuft nicht:** Workbench-Programme und Spiele, die eine Festplatte brauchen.
 - Speichern auf Diskette wird nur quittiert. Kollisionsregister fehlen.

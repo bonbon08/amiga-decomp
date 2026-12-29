@@ -45,8 +45,8 @@ def dos_bits(track: int, data: bytes) -> str:
     return bits + mfm(bytes(350))
 
 
-def scp(tracks: list[str], damage: int | None = None) -> bytes:
-    """Zwei Umdrehungen je Spur; in der ersten fehlt auf Wunsch ab `damage` ein Flusswechsel."""
+def scp(tracks: list[str], damage: int | None = None, speed=lambda t, i: 1.02) -> bytes:
+    """Zwei Umdrehungen je Spur; in der ersten fehlt auf Wunsch ab `damage` ein Flusswechsel. speed: Zeit je Bit (Spur, Stelle)."""
     head = bytearray(b"SCP" + bytes([0, 4, 2, 0, len(tracks) - 1, 1, 0, 0, 0]) + bytes(4))
     table, body = [], b""
     for t, bits in enumerate(tracks):
@@ -54,7 +54,7 @@ def scp(tracks: list[str], damage: int | None = None) -> bytes:
             out, last = [], -1
             for i, c in enumerate(bits):
                 if c == "1" and not (skip is not None and skip <= i < skip + 40):
-                    out.append(round((i - last) * 80 * 1.02))      # 2 % zu langsames Laufwerk
+                    out.append(round((i - last) * 80 * speed(t, i)))      # im Normalfall 2 % zu langsames Laufwerk
                     last = i
             return struct.pack(f">{len(out)}H", *out)
         table.append(16 + 168 * 4 + len(body))
@@ -83,6 +83,18 @@ def test_protected_track_stays_raw(monkeypatch):
     raw = out[36 + len0:]
     assert len(raw) == len1
     assert odd[20:4000] in f"{int.from_bytes(raw, 'big'):0{len1 * 8}b}"[:bits1]
+
+
+def test_uneven_density_is_kept(monkeypatch):
+    """Nur absichtliche Dichtewechsel landen im Anhang; eine gleichmaessige Schutzspur und Sektorspuren nicht."""
+    monkeypatch.setattr(flux, "TRACKS", 3)
+    odd = f"{0x9521:016b}" + mfm(bytes(range(256)) * 24)
+    tracks = [dos_bits(0, bytes(5632)), odd, odd]
+    assert b"DICHTE01" not in flux.convert(scp(tracks))
+    out = flux.convert(scp(tracks, speed=lambda t, i: 1 if t < 2 else 0.95 if 20000 < i < 40000 else 1.05 if 50000 < i < 70000 else 1))
+    t, n = struct.unpack_from(">HH", tail := out.split(b"DICHTE01")[1])
+    v = struct.unpack_from(f">{n}H", tail, 4)
+    assert (t, len(tail)) == (2, 4 + 2 * n) and abs(v[30] - 1900) < 15 and abs(v[60] - 2100) < 15 and abs(v[10] - 2000) < 15
 
 
 @pytest.mark.parametrize("bad", [b"", b"SCP" + bytes(700), b"ABC" + bytes(2000)])

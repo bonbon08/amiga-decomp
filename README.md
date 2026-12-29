@@ -30,7 +30,7 @@ amidecomp bundle spiel.adf --learned out/port -o spiel   # alles in eine Datei p
 ```
 
 Was beim Spielen nicht erreicht wurde, führt der Interpreter aus. Weitere Läufe mit demselben Ordner ergänzen das Gelernte.
-**Nicht jedes Spiel läuft:** Wer Dateien über AmigaDOS lädt, wird nicht unterstützt. Siehe [Getestete Spiele](docs/COMPATIBILITY.md).
+**Nicht jedes Spiel läuft:** AmigaDOS ist nur so weit nachgebaut, wie die getesteten Spiele es brauchen; Workbench-Programme laufen nicht. Siehe [Getestete Spiele](docs/COMPATIBILITY.md).
 
 ## Dokumentation
 

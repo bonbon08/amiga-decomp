@@ -94,7 +94,7 @@ void hle_boot(void) {
     n_gap = 0;
     gap_free(BOOT_STACK, 0x6C000 - 0x100); gap_free(0x80000, CHIP_SIZE - 0x80000 - 0x1000); gap_free(CHIP_SIZE, RAM_SIZE - CHIP_SIZE - 0x1000);
 #endif
-    crashed = 0; dos_on = 0;
+    crashed = 0; dos_on = 0; cpu_trace = 0;
     /* Standard-Ausnahmevektoren: sofort zurueckkehren */
     for (int i = 2; i < 64; i++) W32(i * 4, ROM + 0x8000 + i * 8);
     vectors(EXEC, ROM); vectors(FAKE, ROM + 0x1000);

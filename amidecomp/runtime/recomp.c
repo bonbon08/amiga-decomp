@@ -113,13 +113,15 @@ static int verify(Cpu *c, int k) {
     memcpy(after, ram, RAM_SIZE);
     memcpy(ram, before, RAM_SIZE);
     *c = start;
-    int n = 0;
-    do { c->cyc = 1; c->debt = 0; interp_step(c); n++; } while (c->pc != got.pc && n < 2000 && !hw_touched);
+    /* Der Block kann sein Ende mehrmals durchlaufen (pea auf den naechsten Befehl ... rts): dann zaehlt der passende Durchgang */
+    int n = 0, same = 0;
+    do {
+        do { c->cyc = 1; c->debt = 0; interp_step(c); n++; } while (c->pc != got.pc && n < 2000 && !hw_touched);
+        same = !memcmp(c->d, got.d, sizeof c->d + sizeof c->a) && c->pc == got.pc && c->x == got.x && c->n == got.n &&
+               c->z == got.z && c->v == got.v && c->c == got.c && !memcmp(ram, after, RAM_SIZE);
+    } while (!same && n < 2000 && !hw_touched);
     n_verified++;
-    if (memcmp(c->d, got.d, sizeof c->d + sizeof c->a) || c->pc != got.pc || c->x != got.x || c->n != got.n ||
-        c->z != got.z || c->v != got.v || c->c != got.c || memcmp(ram, after, RAM_SIZE)) {
-        if (n_verify_bad++ < 10) fprintf(stderr, "ABWEICHUNG im Block %x: pc %x statt %x\n", start.pc, got.pc, c->pc);
-    }
+    if (!same && n_verify_bad++ < 10) fprintf(stderr, "ABWEICHUNG im Block %x bis %x\n", start.pc, got.pc);
     memcpy(ram, after, RAM_SIZE);
     *c = got;
     c->cyc = start.cyc + got.cyc + got.debt - 1; c->debt = start.debt;
@@ -127,9 +129,18 @@ static int verify(Cpu *c, int k) {
 }
 
 int hle_call(Cpu *c);
+/* Einzelschritt: nach dem Befehl folgt Ausnahme 9, ausser er wurde gar nicht erst ausgefuehrt */
+static void traced_step(Cpu *c) {
+    u32 pc = c->pc;
+    cpu_vector = 0;
+    n_interp++;
+    if (!(pc >= 0xF00000 && pc < 0xF10000 && hle_call(c))) interp_step(c);
+    if (cpu_vector != 4 && cpu_vector != 8 && cpu_vector != 10 && cpu_vector != 11) { exception(c, 9); c->cyc -= CYC(34); }
+}
 void cpu_run(Cpu *c) {
     while (c->cyc > 0) {
         u32 pc = c->pc &= 0xFFFFFF;
+        if (cpu_trace) { traced_step(c); continue; }
         if (pc < RAM_SIZE - 8 && !(pc & 1)) {
             if (use_translated) {
                 i32 e = first[pc >> 1];

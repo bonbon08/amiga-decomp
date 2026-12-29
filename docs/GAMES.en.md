@@ -29,7 +29,7 @@ aspect ratio, full screen, remaster options, volume and audio output. Controller
 running. Settings are stored in `~/.config/amidecomp/einstellungen.txt`; the picture options there take precedence over
 the command line.
 
-Limits: disks that need AmigaDOS or Workbench do not run. OCS/PAL, 1 MB chip RAM, CPU timing accurate to raster lines,
+Limits: if a disk boots through AmigaDOS, a small recreation takes over (files, startup script, window and graphics calls as far as the tested games need them). Workbench programs do not run. OCS/PAL, 1 MB chip RAM, CPU timing accurate to raster lines,
 no collision registers. Disk writes are only acknowledged, not stored.
 
 ## Several disks and originals
@@ -43,11 +43,11 @@ If a game wants a disk in DF0, swap it in the F12 menu under "Diskette in DF0" (
 `FRAME disk NUMBER 0`. Up to twelve disks are possible.
 
 `flux` uses the cleanest revolution of each track. Tracks in AmigaDOS format become sectors, all others are kept bit by bit
-(`UAE-1ADF`, which other emulators read as well). Bit timing is not stored; protections that measure it will fail.
+(`UAE-1ADF`, which other emulators read as well). If the bit density of a track varies on purpose (as with Copylock), its course is stored in an appendix to the file, and the runtime reads that track at real speed.
 
 ## Input scripts
 
-One line per event: `FRAME joy1 BITS`, `FRAME key CODE 1|0`, `FRAME disk NUMBER 0`. Fifty frames are one second.
+One line per event: `FRAME joy1 BITS`, `FRAME key CODE 1|0`, `FRAME mouse DX DY`, `FRAME disk NUMBER 0`. Fifty frames are one second.
 Joystick bits: 1 up, 2 down, 4 left, 8 right, 16 fire, 32 second button; `joy0` is the mouse port. Key codes are those of the Amiga.
 
 ## Everything in one file

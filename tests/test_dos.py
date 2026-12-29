@@ -1,0 +1,120 @@
+"""Mini-AmigaDOS der Laufzeit: Diskette mit Startdatei, Programm mit Relokation, Dateizugriff, Speicherstand."""
+import shutil
+import struct
+import subprocess
+
+import pytest
+
+from amidecomp import port
+from mkadf import Builder
+
+pytestmark = pytest.mark.skipif(not shutil.which("sdl2-config"), reason="SDL2 fehlt")
+BOOT = bytes.fromhex("43fa00184eaeffa04a80670a20402068001670004e7570ff60fa") + b"dos.library\0"
+
+
+@pytest.fixture(scope="module")
+def exe(tmp_path_factory):
+    p = tmp_path_factory.mktemp("bau") / "spiel"
+    port.build(p, [])
+    return p
+
+
+def slot(name: str) -> int:
+    h = len(name)
+    for c in name.upper():
+        h = h * 13 + ord(c) & 0x7FF
+    return h % 72
+
+
+def add(b: Builder, parent: int, name: str, data: bytes | None = None) -> int:
+    return b.mkdir(parent, name, slot(name)) if data is None else b.file(parent, name, data, slot(name))
+
+
+def hunk_program(code: bytes, data: bytes, fix: list[int]) -> bytes:
+    """Code- und Datenteil; an den Stellen fix im Code steht ein Zeiger in den Datenteil."""
+    code, data = (x + bytes(-len(x) % 4) for x in (code, data))
+    head = struct.pack(">7I", 0x3F3, 0, 2, 0, 1, len(code) // 4, len(data) // 4)
+    rel = struct.pack(">3I", 0x3EC, len(fix), 1) + struct.pack(f">{len(fix)}I", *fix) + bytes(4)
+    return head + struct.pack(">2I", 0x3E9, len(code) // 4) + code + rel + struct.pack(">I", 0x3F2) \
+        + struct.pack(">2I", 0x3EA, len(data) // 4) + data + struct.pack(">I", 0x3F2)
+
+
+def disk(path, ffs: bool, script: bytes):
+    data = b"dos.library\0" b"sub/inhalt\0" b"fehlt\0"
+    code, fix = b"", []
+    for part in ("2c780004 43f9", 0, "7000 4eaefdd8 2c40",              # OpenLibrary("dos.library")
+                 "223c", 12, "243c000003ed 4eaeffe2 2800",              # Open("sub/inhalt")
+                 "2204 243c00070000 263c00001000 4eaeffd6 23c000070ff0",  # Read
+                 "2204 4eaeffdc",                                       # Close
+                 "223c", 23, "243c000003ed 4eaeffe2 23c000070ff4",      # Open("fehlt")
+                 "4eaeff7c 23c000070ff8",                               # IoErr
+                 "52b900070ffc 60f8"):                                  # zaehlt endlos
+        if isinstance(part, int):
+            fix.append(len(code))
+            code += struct.pack(">I", part)
+        else:
+            code += bytes.fromhex(part.replace(" ", ""))
+    b = Builder(ffs)
+    b.d[12:12 + len(BOOT)] = BOOT
+    add(b, add(b, 880, "s"), "startup-sequence", script)
+    add(b, 880, "Prog", hunk_program(code, data, fix))
+    add(b, add(b, 880, "sub"), "inhalt", bytes(i * 7 & 0xFF for i in range(1500)))
+    path.write_bytes(b.bytes())
+    return path
+
+
+def run(exe, *args):
+    r = subprocess.run([str(exe), *map(str, args)], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("ffs", [False, True])
+def test_startup_sequence_runs_program(exe, tmp_path, ffs):
+    d = disk(tmp_path / "a.adf", ffs, b"; Kommentar\nPROG\n")
+    run(exe, d, "--frames", 120, "--dump", tmp_path / "ram")
+    ram = (tmp_path / "ram").read_bytes()
+    assert ram[0x70000:0x705DC] == bytes(i * 7 & 0xFF for i in range(1500))
+    got, missing, err, count = struct.unpack(">4I", ram[0x70FF0:0x71000])
+    assert (got, missing, err) == (1500, 0, 205) and count > 1000     # 205: Datei nicht gefunden
+
+
+def test_state_with_dos(exe, tmp_path):
+    d = disk(tmp_path / "a.adf", True, b"prog\n")
+    run(exe, d, "--frames", 90, "--dump", tmp_path / "ganz")
+    run(exe, d, "--frames", 60, "--save-state", tmp_path / "st")
+    run(exe, d, "--frames", 30, "--load-state", tmp_path / "st", "--dump", tmp_path / "rest")
+    assert (tmp_path / "ganz").read_bytes() == (tmp_path / "rest").read_bytes()
+
+
+def test_user_copper_list(exe, tmp_path):
+    """UCopperListInit, CWait, CMove, CBump: das Programm faerbt sein Bild ab Zeile 50 blau, ab 100 wieder schwarz."""
+    view, vp, info, bm, ucl = 0x70000, 0x70100, 0x70200, 0x70300, 0x70400
+    code, fix = bytes.fromhex("2c78000443f9"), [6]
+    code += bytes(4) + bytes.fromhex("70004eaefdd82c40")                                     # OpenLibrary("graphics.library")
+
+    def call(off: int, a0=None, a1=None, d0=None, d1=None) -> bytes:
+        out = b""
+        for op, v in ((0x207C, a0), (0x227C, a1), (0x203C, d0), (0x223C, d1)):
+            out += struct.pack(">HI", op, v) if v is not None else b""
+        return out + struct.pack(">Hh", 0x4EAE, off)
+
+    def poke(size: int, at: int, v: int) -> bytes:
+        return struct.pack(">HII", 0x23FC, v, at) if size == 4 else struct.pack(">HHI", 0x33FC, v, at)
+    code += call(-360, a1=view) + call(-204, a0=vp) + poke(4, view, vp) + poke(4, vp + 36, info) + poke(4, info + 4, bm)
+    code += poke(2, vp + 24, 320) + poke(2, vp + 26, 200) + poke(2, bm, 40) + poke(2, bm + 2, 200) + poke(2, bm + 4, 1) + poke(4, bm + 8, 0x60000)
+    code += poke(4, ucl + 4, 0) + poke(4, vp + 20, ucl) + call(-594, a0=ucl, d0=20)
+    for y, colour in ((50, 0x00F), (100, 0)):
+        code += call(-378, a1=ucl, d0=y, d1=0) + call(-366, a1=ucl) + call(-372, a1=ucl, d0=0xDFF180, d1=colour) + call(-366, a1=ucl)
+    code += call(-378, a1=ucl, d0=10000, d1=255) + call(-366, a1=ucl)
+    code += call(-216, a0=view, a1=vp) + call(-210, a1=view) + call(-222, a1=view) + bytes.fromhex("60fe")
+    b = Builder(True)
+    b.d[12:12 + len(BOOT)] = BOOT
+    add(b, add(b, 880, "s"), "startup-sequence", b"prog\n")
+    add(b, 880, "prog", hunk_program(code, b"graphics.library\0", fix))
+    (tmp_path / "a.adf").write_bytes(b.bytes())
+    (tmp_path / "b").mkdir()
+    run(exe, tmp_path / "a.adf", "--frames", 110, "--every", 100, "--shots", tmp_path / "b")
+    _, size, _, px = sorted((tmp_path / "b").glob("*.ppm"))[-1].read_bytes().split(b"\n", 3)
+    w, h = map(int, size.split())
+    blue = [y for y in range(h) if px[(y * w + w // 2) * 3 + 2] > 200]
+    assert len(blue) * 286 // h == 50 and blue == list(range(blue[0], blue[-1] + 1))

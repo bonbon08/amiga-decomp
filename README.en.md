@@ -30,7 +30,7 @@ amidecomp bundle game.adf --learned out/port -o game    # put everything into on
 ```
 
 Code that was not reached while playing is run by the interpreter. Further runs with the same folder add to what was learned.
-**Not every game runs:** games that load files through AmigaDOS are not supported. See [Tested games](docs/COMPATIBILITY.en.md).
+**Not every game runs:** AmigaDOS is recreated only as far as the tested games need it; Workbench programs do not run. See [Tested games](docs/COMPATIBILITY.en.md).
 
 ## Documentation
 

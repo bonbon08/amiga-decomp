@@ -144,6 +144,7 @@ int rm_pack(const char *path) {
     memcpy(head, d, 12);
     pack_scale = head[1];
     if (pack_scale < 1 || pack_scale > 8 || head[2] > MAX_ASSETS) return 0;
+    n_pack = 0;                              /* ein Mod ersetzt das eingebaute Paket */
     pack = calloc(head[2] + 1, sizeof *pack);
     size_t pos = 12;
     for (u32 i = 0; i < head[2]; i++) {

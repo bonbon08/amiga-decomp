@@ -1,5 +1,6 @@
 /* Fenster, Tonausgabe und Spielschleife */
 #include <math.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <string.h>
 #include "ui.h"
@@ -117,6 +118,7 @@ static int view[4];                           /* eigene Bildeinstellungen; im Ne
 static void own_view(void) { if (rm_wide != view[1] || rm_scale != view[0]) rm_set(view[0], view[1], view[2], view[3]); }
 /* Vor dem Spiel: einbauen, was der Interpreter beim letzten Mal ausfuehren musste. Liefert 0, wenn das Fenster geschlossen wurde */
 extern int keep_learning;
+extern char **self_args;
 static int learn_screen(SDL_Renderer *r) {
     if (!learn_needed() || !learn_build()) return 1;
     char text[300] = "Suche Neues", line[400];
@@ -174,7 +176,7 @@ int window_main(const char *disk, int scale) {
     SDL_Texture *t = 0;
     int tw = 0, th = 0, t_scale = -1, shown = 0, mouse_seen = 0;
     u64 start = SDL_GetTicks64(), n = 0;
-    int was = net_state, late = 0;
+    int was = net_state, late = 0, reload = 0;
     unsaved = 1;
     if (start_menu && set.start) { menu_start(); demo_begin(); }
     for (int run = 1; run;) {
@@ -192,6 +194,7 @@ int window_main(const char *disk, int scale) {
         case DO_TITLE: input_release(); keep_state(); net_leave(); recomp_base_only(0); was = NET_OFF; own_view(); menu_start(); demo_begin(); if (dev) SDL_ClearQueuedAudio(dev); break; \
         case DO_NET: disks_order(menu_variant()); net_start((NetRules){.mouse = set.mouse, .port1 = set.port1, .wide = rm_wide}); break; \
         case DO_QUIT: run = 0; break; \
+        case DO_RELOAD: run = 0; reload = 1; break; \
         case DO_STEP: step = 1; break; \
         case DO_AUDIO: audio_open(); audio_tone(); break; \
         case DO_TONE: audio_tone(); break; \
@@ -213,6 +216,11 @@ int window_main(const char *disk, int scale) {
         while (SDL_PollEvent(&e)) {
             pads_event(&e);
             if (e.type == SDL_QUIT) run = 0;
+            else if (e.type == SDL_DROPFILE) {
+                if (starting && net_state == NET_OFF) { todo = menu_drop(e.drop.file); DO(todo); }
+                else { snprintf(toast, sizeof toast, "Spielstände und Mods nimmt das Startmenü an: F12, „Zum Startmenü“"); toast_left = 250; }
+                SDL_free(e.drop.file);
+            }
             else if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_F11) { set.fullscreen ^= 1; apply_window(w); settings_save(); }
             else if (menu_open) { todo = menu_event(&e); DO(todo); }
             else if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F12) { if (!e.key.repeat) DO(DO_MENU); }
@@ -298,5 +306,10 @@ int window_main(const char *disk, int scale) {
     net_leave();
     if (dev) SDL_CloseAudioDevice(dev);
     SDL_Quit();
+    if (reload) {                             /* Mods wirken von Anfang an: Programm noch einmal beginnen */
+        if (keep_learning) learn_save();
+        execv("/proc/self/exe", self_args);
+        perror("Neuladen");
+    }
     return 0;
 }

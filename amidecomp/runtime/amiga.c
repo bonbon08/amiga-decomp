@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include "mods.h"
 #include "amiga.h"
 #include "remaster.h"
 #include "state.h"
@@ -225,6 +226,8 @@ int disk_blank(void) {
 int disk_count(void) { return n_disks; }
 int disk_current(void) { return in_drive[0]; }
 const char *disk_name(int k) { return disk[k].name; }
+u8 *disk_image(int k, u64 id) { return k < n_disks && disk_own[k] == id ? disk[k].data : 0; }
+u32 disk_size(int k) { return disk[k].size; }
 void disk_swap(int k) {                  /* Diskette k nach DF0; lag sie in einem anderen Laufwerk, wird getauscht */
     if (k < 0 || k >= n_disks || k == in_drive[0]) return;
     int old = in_drive[0];
@@ -757,6 +760,7 @@ static void blit(int h, int w) {
 
 /* -- Paula ------------------------------------------------------------ */
 static struct { u32 pt; u16 len, dat; int left, half, on; double phase; i8 out; } aud[4];
+static struct { const ModSound *s; u32 at, len, pos; } alt[4];      /* Ersatzklang aus einem Mod */
 static i16 abuf[8192][2];
 static int afill;
 static double afrac, lp[2];
@@ -792,8 +796,8 @@ static void aud_reload(int n) {
 static void aud_dma(void) {
     for (int n = 0; n < 4; n++) {
         int on = DMA(n);
-        if (on && !aud[n].on) { aud_reload(n); aud[n].half = 0; aud[n].phase = 0; aud[n].left = 1; snd_new[n] = 1; snd_pt[n] = aud[n].pt; snd_len[n] = aud[n].len; }
-        if (!on && aud[n].on) aud[n].left = 0;
+        if (on && !aud[n].on) { aud_reload(n); aud[n].half = 0; aud[n].phase = 0; aud[n].left = 1; snd_new[n] = 1; snd_pt[n] = aud[n].pt; snd_len[n] = aud[n].len; alt[n].s = mod_sound(aud[n].pt & (CHIP_SIZE - 2), aud[n].len * 2); alt[n].at = aud[n].pt & (CHIP_SIZE - 2); alt[n].len = aud[n].len * 2; }
+        if (!on && aud[n].on) aud[n].left = 0, alt[n].s = 0;
         aud[n].on = on;
     }
 }
@@ -801,6 +805,7 @@ static void aud_next(int n) {      /* naechstes 8-Bit-Sample */
     if (!aud[n].half) {
         if (aud[n].on) {
             aud[n].dat = chip16(aud[n].pt);
+            alt[n].pos = (aud[n].pt & (CHIP_SIZE - 2)) - alt[n].at;
             aud[n].pt += 2;
             aud[n].left = 1;
         } else {
@@ -834,6 +839,12 @@ static void audio_line(void) {
                 rest -= aud[n].phase;
                 aud[n].phase = per;
                 aud_next(n);
+            }
+            if (alt[n].s && aud[n].on && alt[n].pos < alt[n].len) {        /* laeuft mit dem Original mit, nur feiner aufgeloest */
+                const ModSound *m = alt[n].s;
+                double at = (alt[n].pos + !aud[n].half + 1 - aud[n].phase / per) * m->n / alt[n].len;
+                int i = at < 0 ? 0 : at >= m->n ? m->n - 1 : (int)at;
+                sum = (m->data[i] + (m->data[i + 1] - m->data[i]) * (at - i)) / 256.0 * step;
             }
             mix[n == 1 || n == 2] += sum / step * vol;
         }
@@ -1349,6 +1360,7 @@ void amiga_state_loaded(void) {
 }
 void amiga_frame(void) {
     profile_frame();
+    mods_frame();
     if (rm_wide) rm_objects_frame();
     for (vpos = 0; vpos < LINES; vpos++) {
         line_start = clock;

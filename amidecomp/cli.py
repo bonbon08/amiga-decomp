@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from . import decompile, disasm, emu, flux, gfx, hunk, pack, port, record, sound, turrican2, unpack, viewer
+from . import mod
 from .adf import FS_NAMES, Adf, AdfError, safe_relpath
 
 
@@ -314,6 +315,19 @@ def cmd_pack(a) -> int:
     return 0
 
 
+def cmd_mod(a) -> int:
+    root = Path(a.dir).resolve()
+    if a.disk:
+        for line in mod.create(root, [Path(d) for d in a.disk], [Path(d) for d in a.changed or []], a.name, a.info):
+            print(line)
+    elif a.changed or not (root / "mod.txt").is_file():
+        print("Fehler: --disk ORIGINAL fehlt", file=sys.stderr)
+        return 1
+    if a.zip:
+        print(mod.pack(root))
+    return 0
+
+
 def cmd_gui(a) -> int:
     try:
         from . import gui
@@ -431,6 +445,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--dump", action="append", help="Mitschrift aus --dump-gfx (mehrfach moeglich)")
     s.add_argument("--auto", action="store_true", help="hd/ automatisch als 4x-Fassung erzeugen")
     s.set_defaults(func=cmd_pack)
+
+    s = sub.add_parser("mod", help="Mod fuer ein fertiges Spiel anlegen und als ZIP packen")
+    s.add_argument("dir", help="Ordner des Mods")
+    s.add_argument("--disk", action="append", help="Originaldiskette, bei mehreren in der Reihenfolge des Spiels")
+    s.add_argument("--changed", action="append", help="geaenderte Fassung dazu (gleiche Reihenfolge)")
+    s.add_argument("--name", help="Anzeigename")
+    s.add_argument("--info", help="Beschreibung in einem Satz")
+    s.add_argument("--zip", action="store_true", help="ZIP zum Weitergeben schreiben")
+    s.set_defaults(func=cmd_mod)
 
     s = sub.add_parser("gui", help="grafische Oberflaeche starten (braucht PySide6)")
     s.add_argument("disks", nargs="*", help="Disketten, die gleich geoeffnet werden")

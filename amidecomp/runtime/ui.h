@@ -61,7 +61,7 @@ void input_key(const SDL_KeyboardEvent *k);
 void input_release(void);                     /* alles loslassen, Gehaltenes bis zum Loslassen ignorieren */
 
 /* Menue */
-enum { DO_NOTHING, DO_CLOSE, DO_RESTART, DO_QUIT, DO_STEP, DO_AUDIO, DO_TONE, DO_WINDOW, DO_MENU, DO_SAVE, DO_LOAD, DO_SOURCE, DO_PLAY, DO_TITLE, DO_NET, DO_CONTINUE };
+enum { DO_NOTHING, DO_CLOSE, DO_RESTART, DO_QUIT, DO_STEP, DO_AUDIO, DO_TONE, DO_WINDOW, DO_MENU, DO_SAVE, DO_LOAD, DO_SOURCE, DO_PLAY, DO_TITLE, DO_NET, DO_CONTINUE, DO_RELOAD };
 extern int menu_open;
 extern int starting;                          /* Startmenue: dahinter spielt sich das Spiel selbst */
 void menu_start(void);                       /* Startmenue zeigen */
@@ -75,5 +75,6 @@ void ui_banner(SDL_Renderer *r, const char *s);
 void menu_show(void);
 int menu_event(const SDL_Event *e);           /* liefert DO_... */
 int menu_tick(void);
+int menu_drop(const char *path);              /* nur im Startmenue */
 void menu_draw(SDL_Renderer *r);
 #endif

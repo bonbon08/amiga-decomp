@@ -36,6 +36,8 @@ int disk_blank(void);                        /* leere Diskette fuer Spielstaende
 int disk_count(void);
 int disk_current(void);                      /* Nummer der Diskette in DF0 */
 const char *disk_name(int k);
+u8 *disk_image(int k, u64 id);               /* zum Aendern vor dem Start; 0: andere Diskette */
+u32 disk_size(int k);
 void disk_swap(int k);                       /* Diskette k nach DF0 */
 void amiga_boot(void);
 extern const unsigned long long build_id;    /* gleich nur bei gleicher Laufzeit und gleicher Uebersetzung */

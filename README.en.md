@@ -43,6 +43,7 @@ Code that was not reached while playing is run by the interpreter. Further runs 
 |---|---|
 | [Graphical interface](docs/GUI.en.md) | everything with the mouse: translating, graphics packs, taking disks apart |
 | [Translating games to C](docs/GAMES.en.md) | translator, controls, network play, several disks, originals, single file, AGA |
+| [Mods and saves](docs/MODS.en.md) | using and making mods, exporting and importing saves |
 | [Remaster options](docs/REMASTER.en.md) | resolution, smoothing, graphics packs, widescreen profiles |
 | [Taking disks apart](docs/ANALYSIS.en.md) | files, graphics, sound, unpackers, assembly, pseudo-C |
 | [Tested games](docs/COMPATIBILITY.en.md) | what runs and what does not |

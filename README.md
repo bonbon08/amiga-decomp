@@ -43,6 +43,7 @@ Was beim Spielen nicht erreicht wurde, führt der Interpreter aus. Weitere Läuf
 |---|---|
 | [Grafische Oberfläche](docs/GUI.md) | alles mit der Maus: übersetzen, Grafikpakete, zerlegen |
 | [Spiele nach C übersetzen](docs/GAMES.md) | Übersetzer, Bedienung, Netzwerkspiel, mehrere Disketten, Originale, Einzeldatei, AGA |
+| [Mods und Spielstände](docs/MODS.md) | Mods benutzen und machen, Spielstände exportieren und importieren |
 | [Remaster-Optionen](docs/REMASTER.md) | Auflösung, Glättung, Grafikpakete, Breitbildprofile |
 | [Disketten zerlegen](docs/ANALYSIS.md) | Dateien, Grafik, Klang, Entpacker, Assembler, Pseudo-C |
 | [Getestete Spiele](docs/COMPATIBILITY.md) | was läuft und was nicht |

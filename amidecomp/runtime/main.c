@@ -13,10 +13,12 @@
 #include "net.h"
 #include "dos.h"
 #include "learn.h"
+#include "mods.h"
 #include "recomp.h"
 int window_main(const char *title, int scale);
 int start_menu = 1, keep_learning = 1;
 const char *demo_state, *demo_input;
+char **self_args;
 
 static void shot(const char *dir, int n) {
     char name[512];
@@ -82,6 +84,9 @@ int main(int argc, char **given) {
     for (int i = 0; i < n_args; i++) argv[1 + i] = (char *)embedded_args[i];
     for (int i = 1; i < argc; i++) argv[n_args + i] = given[i];
     argc += n_args;
+    const char *with[MODS], *save_out = 0, *save_in = 0, *install = 0;
+    int n_with = 0, use_mods = 1;
+    self_args = given;
     int frames = 0, every = 0, learn_headless = 0, scale = 1, net_wait = 0;
     const char *net_to = 0;
     const char *disk = 0, *shots = 0, *learn = 0, *wav = 0, *dump = 0, *gfx = 0, *from = 0, *to = 0, *sounds = 0;
@@ -115,6 +120,11 @@ int main(int argc, char **given) {
         else if (ARG("--net-port")) net_port = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--no-picture")) no_picture = 1;
         else if (ARG("--dump-sounds")) sounds = argv[++i];
+        else if (ARG("--mod")) { if (n_with == MODS) return 1; with[n_with++] = argv[++i]; }
+        else if (ARG("--export-saves")) save_out = argv[++i];
+        else if (ARG("--import-saves")) save_in = argv[++i];
+        else if (ARG("--install-mod")) install = argv[++i];
+        else if (!strcmp(argv[i], "--no-mods")) use_mods = 0;
         else if (!strcmp(argv[i], "--no-learn")) keep_learning = 0;
         else if (!strcmp(argv[i], "--keep-learning")) learn_headless = 1;
         else if (!strcmp(argv[i], "--interpret")) use_translated = 0;
@@ -128,6 +138,15 @@ int main(int argc, char **given) {
     if (rm_smooth & (rm_smooth - 1) || rm_smooth < 0 || rm_smooth > 16 || rm_smooth == 1) { fprintf(stderr, "--aa 0, 2, 4, 8 oder 16\n"); return 1; }
     if (fire_rate < 0 || fire_rate > 25) { fprintf(stderr, "--autofire 0 bis 25 (Schuesse je Sekunde)\n"); return 1; }
     if (game.blank) disk_blank();
+    if (save_out || save_in || install) {
+        char what[200] = "";
+        const char *err = save_out ? saves_export(save_out) : save_in ? saves_import(save_in, what, sizeof what) : mod_install(install, what, sizeof what);
+        if (err) { fprintf(stderr, "%s: %s\n", save_out ? save_out : save_in ? save_in : install, err); return 1; }
+        printf(save_out ? "Spielstände gespeichert: %s\n" : save_in ? "Eingespielt: %s\n" : "Mod eingerichtet und eingeschaltet: %s\n", save_out ? save_out : what);
+        return 0;
+    }
+    for (int i = 0; i < n_with; i++) { const char *err = mod_load(with[i]); if (err) { fprintf(stderr, "Mod %s: %s\n", with[i], err); return 1; } }
+    if (!frames && use_mods && !n_with) mods_load();
     if (sounds) sound_dump(sounds);
     rm_init();
     recomp_init();

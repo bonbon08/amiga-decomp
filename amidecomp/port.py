@@ -17,7 +17,7 @@ RUNTIME = Path(__file__).parent / "runtime"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "amidecomp"
 PROFILES = Path(__file__).parent / "profiles"
 DEMOS = Path(__file__).parent / "demos"
-SOURCES = ["cpu.c", "cpu020.c", "recomp.c", "amiga.c", "hle.c", "dos.c", "main.c", "window.c", "menu.c", "input.c", "remaster.c", "profile.c", "objects.c", "state.c", "net.c", "script.c", "learn.c"]
+SOURCES = ["cpu.c", "cpu020.c", "recomp.c", "amiga.c", "hle.c", "dos.c", "main.c", "window.c", "menu.c", "input.c", "remaster.c", "profile.c", "objects.c", "state.c", "net.c", "script.c", "learn.c", "zip.c", "mods.c", "saves.c"]
 # Das traegt jedes Programm bei sich, um spaeter Gelerntes selbst einzubauen (nachbau.py)
 TOOLS = ["__init__.py", "m68k2c.py", "recomp.py", "explore.py", "nachbau.py"]
 TOOL_HEADERS = ["cpu.h", "cpu_ops.h", "recomp.h"]

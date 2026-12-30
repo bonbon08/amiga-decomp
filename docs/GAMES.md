@@ -55,7 +55,7 @@ der Code der Programmdatei, damit alle Rechner gleich laufen.
 
 ## Startmenü
 
-Das fertige Programm beginnt mit einem Menü: Spielen, Stand laden, Mehrspieler im Netzwerk, Einstellungen, Beenden. Dahinter läuft das Spiel als Vorführung.
+Das fertige Programm beginnt mit einem Menü: Spielen, Stand laden, [Export und Import, Mods](MODS.md), Mehrspieler im Netzwerk, Einstellungen, Beenden. Dahinter läuft das Spiel als Vorführung.
 Bringt ein Profil Varianten mit (Zeile `variant`), steht dort auch eine Auswahl, etwa die Tische von Pinball Fantasies. `--play` startet ohne Menü, dauerhaft geht
 das mit „Startmenü beim Start“ in den Einstellungen. „Zum Startmenü“ im F12-Menü führt zurück.
 

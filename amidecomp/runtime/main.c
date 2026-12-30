@@ -12,8 +12,10 @@
 #include "script.h"
 #include "net.h"
 #include "dos.h"
+#include "learn.h"
+#include "recomp.h"
 int window_main(const char *title, int scale);
-int start_menu = 1;
+int start_menu = 1, keep_learning = 1;
 const char *demo_state, *demo_input;
 
 static void shot(const char *dir, int n) {
@@ -22,6 +24,7 @@ static void shot(const char *dir, int n) {
     FILE *f = fopen(name, "wb");
     if (!f) return;
     if (rm_scale) {
+        rm_finish();
         fprintf(f, "P6\n%d %d\n255\n", rm_w, rm_h);
         for (int i = 0; i < rm_w * rm_h; i++) { u8 c[3] = {rm_out[i] >> 16, rm_out[i] >> 8, rm_out[i]}; fwrite(c, 1, 3, f); }
         fclose(f);
@@ -79,7 +82,7 @@ int main(int argc, char **given) {
     for (int i = 0; i < n_args; i++) argv[1 + i] = (char *)embedded_args[i];
     for (int i = 1; i < argc; i++) argv[n_args + i] = given[i];
     argc += n_args;
-    int frames = 0, every = 0, scale = 1, net_wait = 0;
+    int frames = 0, every = 0, learn_headless = 0, scale = 1, net_wait = 0;
     const char *net_to = 0;
     const char *disk = 0, *shots = 0, *learn = 0, *wav = 0, *dump = 0, *gfx = 0, *from = 0, *to = 0, *sounds = 0;
     for (int i = 1; i < argc; i++) {
@@ -112,6 +115,8 @@ int main(int argc, char **given) {
         else if (ARG("--net-port")) net_port = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--no-picture")) no_picture = 1;
         else if (ARG("--dump-sounds")) sounds = argv[++i];
+        else if (!strcmp(argv[i], "--no-learn")) keep_learning = 0;
+        else if (!strcmp(argv[i], "--keep-learning")) learn_headless = 1;
         else if (!strcmp(argv[i], "--interpret")) use_translated = 0;
         else if (!strcmp(argv[i], "--real-disk")) turbo_disk = 0;
         else if (!strcmp(argv[i], "-v")) verbose++;
@@ -126,7 +131,14 @@ int main(int argc, char **given) {
     if (sounds) sound_dump(sounds);
     rm_init();
     recomp_init();
-    if (learn) trace_start();
+    if (learn) trace_start(), keep_learning = 0;
+    if (frames && !learn_headless) keep_learning = 0;
+    if (frames && keep_learning) {
+        char text[300] = "";
+        if (learn_needed() && learn_build()) { while (learn_poll(text, sizeof text)) usleep(5000); printf("Gelerntes: %s\n", text); }
+        learn_load();
+        learn_begin();
+    }
     disks_fresh(0);
     amiga_boot();
     if (from) { const char *e = state_load(from); if (e) { fprintf(stderr, "%s: %s\n", from, e); return 1; } }
@@ -150,6 +162,7 @@ int main(int argc, char **given) {
             int n = audio_take(buf[0], 8192);
             total += n;
             if (w) fwrite(buf, 4, n, w);
+            if (!no_picture && rm_scale) rm_finish();
             if (!no_picture) for (int i = 0; i < FB_H * FB_W; i += 1) hash = (hash ^ framebuffer[0][i]) * 1099511628211ull;
             if (shots && every && f % every == 0) shot(shots, f);
         }
@@ -164,7 +177,8 @@ int main(int argc, char **given) {
     if (verify_every) printf("Geprueft %llu Bloecke, %llu Abweichungen\n", (unsigned long long)n_verified, (unsigned long long)n_verify_bad);
     if (gfx) rm_dump_save(gfx);
     if (to) { const char *e = state_save(to); if (e) { fprintf(stderr, "%s: %s\n", to, e); return 1; } }
-    if (learn) trace_save(learn);
+    if (learn) trace_save(learn, 1);
+    if (keep_learning) learn_save();
     if (dump) { FILE *f = fopen(dump, "wb"); if (f) { fwrite(ram, 1, RAM_SIZE, f); fclose(f); } }
     return rc;
 }

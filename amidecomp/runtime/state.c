@@ -133,6 +133,13 @@ void state_label(int slot, char *out, int max) {
     struct stat i;
     state_path(slot, path, sizeof path);
     if (stat(path, &i)) { snprintf(out, max, "%d (leer)", slot); return; }
+    if (!slot) { strftime(out, max, "%d.%m.%y %H:%M", localtime(&i.st_mtime)); return; }
     strftime(when, sizeof when, "%d.%m.%y %H:%M", localtime(&i.st_mtime));
     snprintf(out, max, "%d (%s)", slot, when);
+}
+int state_exists(int slot) {
+    char path[1000];
+    struct stat i;
+    state_path(slot, path, sizeof path);
+    return !stat(path, &i);
 }

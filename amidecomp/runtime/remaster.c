@@ -356,8 +356,15 @@ static int mod(int hd, int cur, int ref) {   /* Blenden und Blitze des Spiels au
 #define FAST
 #endif
 static u32 flat[290][FW + 2], shade[290 * 6];
-typedef struct { u32 row[4][4][FW * 8 + 2]; int tag[4][4]; } Fine;
-static struct { int w, h, S, aa, level; } job;
+/* Gerechnet wird in Kacheln. Eine Ausgabekachel haengt nur von ihren Pixeln und zwei Nachbarn je Seite ab:
+ * Unveraenderte Kacheln bleiben stehen, einfarbige werden gefuellt, nur der Rest laeuft durch die Glaettung. */
+#define TW 24
+#define TH 13
+#define MARGIN 2
+#define PW (TW + 2 * MARGIN)
+#define PH (TH + 2 * MARGIN)
+typedef struct { u32 row[4][4][PW * 8 + 2], src[PH][PW + 2]; int tag[4][4], h; } Fine;
+static struct { int w, h, S, aa, level, keep; } job;
 FAST static void expand(const u32 *restrict b, const u32 *restrict e, const u32 *restrict g, int w, u32 *restrict o, u32 *restrict q) {
     for (int x = 0; x < w; x++) {
         u32 m = e[x], d = e[x - 1], f = e[x + 1], up = b[x], dn = g[x];
@@ -366,10 +373,10 @@ FAST static void expand(const u32 *restrict b, const u32 *restrict e, const u32 
         q[2 * x] = (d & l1) | (m & ~l1); q[2 * x + 1] = (f & r1) | (m & ~r1);
     }
 }
-/* Zeile y der Stufe lev (0 = Original); nur die letzten vier Zeilen je Stufe liegen bereit */
+/* Zeile y der Stufe lev (0 = Original) eines Ausschnitts; nur die letzten vier Zeilen je Stufe liegen bereit */
 static const u32 *fine(Fine *f, int lev, int y) {
-    if (!lev) return flat[y] + 1;
-    int s = y & 3, src = y >> 1, w = job.w << (lev - 1), h = job.h << (lev - 1);
+    if (!lev) return f->src[y] + 1;
+    int s = y & 3, src = y >> 1, w = PW << (lev - 1), h = f->h << (lev - 1);
     if (f->tag[lev][s] != y) {
         const u32 *e = fine(f, lev - 1, src), *b = src ? fine(f, lev - 1, src - 1) : e, *g = src < h - 1 ? fine(f, lev - 1, src + 1) : e;
         u32 *o = f->row[lev][s & 2] + 1, *q = f->row[lev][s | 1] + 1;
@@ -397,51 +404,121 @@ FAST static void settle(const u32 *restrict rb, const u32 *restrict gk, int n, i
         o[x] = ((rb[x] >> 16) + k * R + half) >> sh << 16 | ((gk[x] & 0xFFFF) + k * G + half) >> sh << 8 | ((rb[x] & 0xFFFF) + k * B + half) >> sh;
     }
 }
-static void smooth_rows(Fine *f, int from, int to) {
-    static __thread u32 rb[2][FW * 8], gk[2][FW * 8];
-    int S = job.S, aa = job.aa, n = job.w * aa;
+static u32 was_flat[290][FW + 2], was_shade[290 * 6];
+static int tile_y0, tile_y1;                 /* geaenderte Quellzeilen */
+/* Kachel ab Pixel tx, ty mit tw x th Pixeln; liefert 0, wenn sie schon richtig dasteht */
+static int smooth_tile(Fine *f, int tx, int ty, int tw, int th) {
+    static __thread u32 rb[2][PW * 8], gk[2][PW * 8];
+    int S = job.S, aa = job.aa, W = job.w * S;
+    int xa = tx < MARGIN ? 0 : tx - MARGIN, xb = tx + tw + MARGIN > job.w ? job.w : tx + tw + MARGIN;
+    int ya = ty < MARGIN ? 0 : ty - MARGIN, yb = ty + th + MARGIN > job.h ? job.h : ty + th + MARGIN;
+    int same = job.keep, plain = 1;
+    u32 c = flat[ty][tx + 1];
+    for (int y = ya; y < yb && (same || plain); y++) {
+        const u32 *r = flat[y] + 1;
+        if (same) same = !memcmp(r + xa, was_flat[y] + 1 + xa, (xb - xa) * 4);
+        if (plain) { u32 d = 0; for (int x = xa; x < xb; x++) d |= r[x] ^ c; plain = !d; }
+    }
+    if (same && rm_sky) same = !memcmp(shade + ty * S, was_shade + ty * S, th * S * 4);
+    if (same) return 0;
+    u32 *out = rm_out + (size_t)ty * S * W + tx * S;
+    int n = tw * S;
+    if (plain) {
+        for (int y = 0; y < th * S; y++, out += W) { u32 v = c == SKY ? shade[ty * S + y] : c; for (int x = 0; x < n; x++) out[x] = v; }
+        return 1;
+    }
+    /* Ausschnitt mit Rand; jenseits des Bildes wiederholt sich der aeusserste Pixel */
+    int left = tx - MARGIN, top = ty - MARGIN;
+    f->h = th + 2 * MARGIN;
+    for (int y = 0; y < f->h; y++) {
+        int sy = top + y < 0 ? 0 : top + y >= job.h ? job.h - 1 : top + y;
+        u32 *r = f->src[y] + 1;
+        if (left >= 0 && left + PW <= job.w) memcpy(r, flat[sy] + 1 + left, PW * 4);
+        else for (int x = 0; x < PW; x++) { int sx = left + x; r[x] = flat[sy][1 + (sx < 0 ? 0 : sx >= job.w ? job.w - 1 : sx)]; }
+        r[-1] = r[0]; r[PW] = r[PW - 1];
+    }
     memset(f->tag, 0xFF, sizeof f->tag);
-    for (int y = from; y < to; y++) {
-        u32 *o = rm_out + (size_t)y * job.w * S;
-        if (aa <= S) {
-            int rep = S / aa;
-            const u32 *p = fine(f, job.level, y / rep);
-            for (int x = 0; x < n; x++) { u32 v = p[x] == SKY ? shade[y] : p[x]; for (int i = 0; i < rep; i++) *o++ = v; }
-            continue;
+    if (aa <= S) {
+        int rep = S / aa;
+        for (int y = 0; y < th * aa; y++) {
+            const u32 *p = fine(f, job.level, y + MARGIN * aa) + MARGIN * aa;
+            for (int k = 0; k < rep; k++, out += W) {
+                u32 *o = out, sk = shade[ty * S + y * rep + k];
+                for (int x = 0; x < tw * aa; x++) { u32 v = p[x] == SKY ? sk : p[x]; for (int i = 0; i < rep; i++) *o++ = v; }
+            }
         }
-        int k = aa / S / 2, cur = 0, sh = 2, lev = job.level - 1, rows = job.h << lev;
-        memset(rb[0], 0, n * 2); memset(gk[0], 0, n * 2);
-        for (int r = y * k; r < y * k + k; r++) {
-            const u32 *e = fine(f, lev, r), *b = r ? fine(f, lev, r - 1) : e, *g = r < rows - 1 ? fine(f, lev, r + 1) : e;
-            gather(b, e, g, n / 2, rb[0], gk[0]);
-        }
-        for (int m = n / 2, c = k; c > 1; c /= 2, m /= 2, cur ^= 1, sh += 2) { halve(rb[cur], m / 2, rb[!cur]); halve(gk[cur], m / 2, gk[!cur]); }
-        settle(rb[cur], gk[cur], job.w * S, sh, shade[y], o);
+        return 1;
+    }
+    int k = aa / S / 2, lev = job.level - 1, skip = MARGIN << lev, m0 = tw << lev;
+    for (int y = 0; y < th * S; y++, out += W) {
+        int cur = 0, sh = 2;
+        memset(rb[0], 0, m0 * 4); memset(gk[0], 0, m0 * 4);
+        for (int r = y * k + skip; r < y * k + k + skip; r++) gather(fine(f, lev, r - 1) + skip, fine(f, lev, r) + skip, fine(f, lev, r + 1) + skip, m0, rb[0], gk[0]);
+        for (int m = m0, c = k; c > 1; c /= 2, m /= 2, cur ^= 1, sh += 2) { halve(rb[cur], m / 2, rb[!cur]); halve(gk[cur], m / 2, gk[!cur]); }
+        settle(rb[cur], gk[cur], n, sh, shade[ty * S + y], out);
+    }
+    return 1;
+}
+/* Helfer bleiben am Leben und holen sich Kachelreihen, bis keine mehr da ist */
+static Fine *fines[4];
+static int n_helpers, next_row, busy, round_no;
+static pthread_mutex_t pool = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t wake = PTHREAD_COND_INITIALIZER, ready = PTHREAD_COND_INITIALIZER;
+static void smooth_work(Fine *f) {
+    for (int row; (row = __atomic_fetch_add(&next_row, 1, __ATOMIC_RELAXED)) * TH < job.h;) {
+        int ty = row * TH, th = ty + TH > job.h ? job.h - ty : TH, any = 0;
+        for (int tx = 0; tx < job.w; tx += TW) any |= smooth_tile(f, tx, ty, tx + TW > job.w ? job.w - tx : TW, th);
+        if (!any) continue;
+        pthread_mutex_lock(&pool);
+        if (ty < tile_y0) tile_y0 = ty;
+        if (ty + th > tile_y1) tile_y1 = ty + th;
+        pthread_mutex_unlock(&pool);
     }
 }
-static Fine *fines[4];
-static int n_jobs;
-static void *smooth_part(void *a) {
-    int i = (int)(size_t)a, h = job.h * job.S;
-    smooth_rows(fines[i], h * i / n_jobs, h * (i + 1) / n_jobs);
+static void *smooth_helper(void *a) {
+    int seen = 0;
+    pthread_mutex_lock(&pool);
+    for (;;) {
+        while (round_no == seen) pthread_cond_wait(&wake, &pool);
+        seen = round_no;
+        pthread_mutex_unlock(&pool);
+        smooth_work(a);
+        pthread_mutex_lock(&pool);
+        if (!--busy) pthread_cond_signal(&ready);
+    }
     return 0;
 }
+static int rows_from, rows_to;               /* seit rm_changed() geaenderte Ausgabezeilen */
+int rm_changed(int *from, int *to) { *from = rows_from; *to = rows_to; rows_from = 1 << 30; rows_to = 0; return *to > *from; }
 static void smooth(int w, int h) {
+    static int kw, kh, kS, kaa;
+    static const u32 *kout;
     job.w = w; job.h = h; job.S = rm_scale; job.aa = 1; job.level = 0;
     if (rm_smooth && (rm_smooth % rm_scale == 0 || rm_scale % rm_smooth == 0)) while (job.aa < rm_smooth) job.aa *= 2, job.level++;
-    for (int y = 0; y < h; y++) {
-        u32 *r = flat[y] + 1;
-        for (int x = 0; x < w; x++) r[x] = rm_sky && is_bg[y][x] ? SKY : base[y][x];
-        r[-1] = r[0]; r[w] = r[w - 1];
+    job.keep = kw == w && kh == h && kS == job.S && kaa == job.aa && kout == rm_out && !pack;      /* Pakete malen in die Ausgabe */
+    kw = w; kh = h; kS = job.S; kaa = job.aa; kout = rm_out;
+    if (!fines[0]) {
+        long cores = sysconf(_SC_NPROCESSORS_ONLN);
+        int most = cores > 4 ? 4 : cores < 1 ? 1 : cores;
+        for (int i = 0; i < most; i++) {
+            if (posix_memalign((void **)&fines[i], 64, sizeof(Fine))) { fines[i] = 0; break; }
+            pthread_t t;
+            if (i && !pthread_create(&t, 0, smooth_helper, fines[i])) pthread_detach(t), n_helpers++;
+        }
+        if (!fines[0]) return;
     }
-    long cores = sysconf(_SC_NPROCESSORS_ONLN) * 3 / 4;
-    n_jobs = job.aa < 8 || cores < 1 ? 1 : cores > 4 ? 4 : cores;
-    for (int i = 0; i < n_jobs; i++) if (!fines[i] && !(fines[i] = malloc(sizeof(Fine)))) { if (!i) return; n_jobs = i; }
-    pthread_t t[4];
-    int on[4] = {0};
-    for (int i = 1; i < n_jobs; i++) on[i] = !pthread_create(&t[i], 0, smooth_part, (void *)(size_t)i);
-    smooth_part(0);
-    for (int i = 1; i < n_jobs; i++) if (on[i]) pthread_join(t[i], 0); else smooth_part((void *)(size_t)i);
+    tile_y0 = h; tile_y1 = 0;
+    __atomic_store_n(&next_row, 0, __ATOMIC_RELAXED);
+    int help = job.aa >= 4 ? n_helpers : 0;
+    if (help) { pthread_mutex_lock(&pool); busy = help; round_no++; pthread_cond_broadcast(&wake); pthread_mutex_unlock(&pool); }
+    smooth_work(fines[0]);
+    if (help) { pthread_mutex_lock(&pool); while (busy) pthread_cond_wait(&ready, &pool); pthread_mutex_unlock(&pool); }
+    if (pack) tile_y0 = 0, tile_y1 = h;
+    if (tile_y1 > tile_y0) {
+        if (tile_y0 * job.S < rows_from) rows_from = tile_y0 * job.S;
+        if (tile_y1 * job.S > rows_to) rows_to = tile_y1 * job.S;
+    }
+    memcpy(was_flat, flat, sizeof flat); memcpy(was_shade, shade, sizeof shade);
 }
 static void sky(int h) {                     /* Farbstufen des Coppers zu einem Verlauf glaetten: Farbe je Ausgabezeile */
     static u32 col[290]; static int has[290];
@@ -472,6 +549,7 @@ static void sky(int h) {                     /* Farbstufen des Coppers zu einem 
         else if (seen >= 0) for (int s = 0; s < S; s++) shade[y * S + s] = shade[seen * S + S - 1];
     }
 }
+static int due, due_w, due_h;
 void rm_frame(void) {
     int top = -1, bottom = 0, hs = 0x81, he = 0x1C1, ptop = -1, pbottom = 0, widest = 0;
     for (int y = FB_Y0; y < LINES - 1; y++) {
@@ -540,6 +618,20 @@ void rm_frame(void) {
         }
         src_px[y][x] = a->pack >= 0 && ax < (int)pack[a->pack].w && ay < (int)pack[a->pack].h ? (u32)(a->pack + 1) << POS_BITS | (ay * pack[a->pack].w + ax) : 0;
     }
+    due = 1; due_w = cw; due_h = ch;
+    for (int y = 0; y < LINES; y++) { lines[y].planes = 0; lines[y].plane0 = 0; memset(lines[y].src, 0, sizeof lines[y].src); }
+}
+/* Die Vergroesserung laeuft erst, wenn jemand das Bild ansieht: beim Vorspulen also nicht fuer jedes Bild */
+void rm_finish(void) {
+    if (!due || !rm_out) return;
+    int cw = due_w, ch = due_h, S = rm_scale;
+    due = 0;
+    if (rm_w != cw * S || rm_h != ch * S) return;                  /* Einstellung gerade geaendert: naechstes Bild */
+    for (int y = 0; y < ch; y++) {
+        u32 *r = flat[y] + 1;
+        if (rm_sky) for (int x = 0; x < cw; x++) r[x] = is_bg[y][x] ? SKY : base[y][x]; else memcpy(r, base[y], cw * 4);
+        r[-1] = r[0]; r[cw] = r[cw - 1];
+    }
     if (rm_sky) sky(ch);
     smooth(cw, ch);
     if (pack) for (int y = 0; y < ch; y++) for (int x = 0; x < cw; x++) if (src_px[y][x]) {
@@ -560,5 +652,4 @@ void rm_frame(void) {
             rm_out[(y * S + j) * rm_w + x * S + i] = mod(h[0], cur >> 16 & 255, ref[0]) << 16 | mod(h[1], cur >> 8 & 255, ref[1]) << 8 | mod(h[2], cur & 255, ref[2]);
         }
     }
-    for (int y = 0; y < LINES; y++) { lines[y].planes = 0; lines[y].plane0 = 0; memset(lines[y].src, 0, sizeof lines[y].src); }
 }

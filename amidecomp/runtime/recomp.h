@@ -18,5 +18,9 @@ void cpu_run(Cpu *c);               /* laeuft bis c->cyc <= 0 */
 void cpu_break(Cpu *c);             /* am naechsten Blockanfang zur Hauptschleife zurueck */
 void trace_start(void);
 void trace_snapshot(void);           /* einmal je Bild, solange gelernt wird */
-int trace_save(const char *path);
+int trace_save(const char *path, int images);   /* images: Speicherabbilder daneben */
+extern int trace_count, trace_limit;  /* gemerkte Befehle; Obergrenze der Abbilder in Bytes */
+int recomp_add(const Chunk *c, int nc, const Entry *e, int ne);   /* dazugeladener Teil; gilt ab recomp_init() */
+void recomp_base_only(int on);       /* Netzwerkspiel: ueberall derselbe Code */
+int recomp_describe(const char *path);
 #endif

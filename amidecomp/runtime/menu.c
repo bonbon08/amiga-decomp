@@ -61,27 +61,27 @@ void ui_banner(SDL_Renderer *r, const char *s) {
 
 /* -- Inhalt ------------------------------------------------------------ */
 enum { M_RESUME, M_H1, M_FULL, M_ASPECT, M_INTEGER, M_WIDE, M_HD, M_SMOOTH, M_SKY, M_H2, M_VOLUME, M_AUDIO, M_TONE,
-       M_H3, M_SOURCE, M_MOUSE, M_PLAYERS, M_WHO, M_KEYS, M_KEYS2, M_PAD, M_PORT, M_AUTO, M_H4, M_DISK, M_SLOT, M_SAVE, M_LOAD, M_RESTART, M_START, M_TITLE, M_QUIT, M_N };
-enum { S_PLAY, S_VARIANT, S_LOAD, S_NET, S_SETUP, S_QUIT, S_N };
+       M_H3, M_SOURCE, M_MOUSE, M_PLAYERS, M_WHO, M_KEYS, M_KEYS2, M_PAD, M_PORT, M_AUTO, M_H4, M_DISK, M_SLOT, M_SAVE, M_LOAD, M_RESTART, M_START, M_LEARN, M_TITLE, M_QUIT, M_N };
+enum { S_CONTINUE, S_PLAY, S_VARIANT, S_LOAD, S_NET, S_SETUP, S_QUIT, S_N };
 #define GAMES 4
 enum { N_HOST, N_JOIN, N_GAME, N_BACK = N_GAME + GAMES, N_N };
 enum { L_ADDRESS, L_PLAYERS, L_START, L_LEAVE, L_N };
 static NetGame games[GAMES];
-static int n_games, typing, variant;
+static int n_games, typing, variant, can_continue;
 const char *menu_variant(void) { return game.n_variants ? game.variant[variant].order : 0; }
 static const char *label[M_N] = {"Weiterspielen", "Bild", "Vollbild", "Seitenverhältnis", "Nur ganze Vielfache", "Breitbild (mehr Level)", "Auflösung",
     "Kanten glätten", "Himmel glätten", "Ton", "Lautstärke", "Ausgabegerät", "Testton abspielen", "Steuerung", "Eingabe", "Richtungen steuern", "Spieler gleichzeitig", "Geräte verteilen",
-    "Tastatur belegen", "Zweite Tastaturbelegung", "Controller belegen", "Joystick-Anschluss", "Dauerfeuer", "Spiel", "Diskette in DF0", "Speicherplatz", "Stand speichern", "Stand laden", "Neu starten", "Startmenü beim Start", "Zum Startmenü", "Beenden"};
+    "Tastatur belegen", "Zweite Tastaturbelegung", "Controller belegen", "Joystick-Anschluss", "Dauerfeuer", "Spiel", "Diskette in DF0", "Speicherplatz", "Stand speichern", "Stand laden", "Neu starten", "Startmenü beim Start", "Weiterlernen", "Zum Startmenü", "Beenden"};
 static int playing(void) { return net_state == NET_PLAYING; }
 static int wide_page(void) { return page < PAGE_START; }
 static int header(int i) { return page == PAGE_LOBBY ? i < L_START : page == PAGE_MAIN && (i == M_H1 || i == M_H2 || i == M_H3 || i == M_H4); }
 /* Die Diskettenzeile braucht nur, wer selbst wechseln muss */
 static int hidden(int i) {
-    if (page == PAGE_START) return i == S_VARIANT && game.n_variants < 2;
+    if (page == PAGE_START) return i == S_CONTINUE ? !can_continue : i == S_VARIANT && game.n_variants < 2;
     if (page == PAGE_NET) return i >= N_GAME + n_games && i < N_BACK;
     if (page == PAGE_LOBBY) return i == L_START && net_state != NET_HOSTING;
     if (page != PAGE_MAIN) return 0;
-    if (starting) return i == M_H4 || (i >= M_DISK && i != M_START);
+    if (starting) return i == M_H4 || (i >= M_DISK && i != M_START && i != M_LEARN);
     if (playing() && (i == M_DISK || i == M_SLOT || i == M_SAVE || i == M_LOAD || i == M_MOUSE || i == M_PORT || i == M_PLAYERS || i == M_WHO || i == M_WIDE || (i == M_RESTART && net_seat))) return 1;
     return i == M_DISK && (disk_count() < 2 || game.auto_disk || dos_on);
 }
@@ -91,7 +91,7 @@ static void value(int i, char *o, int n) {
     static const char *aspect[] = {"Original", "4:3", "16:10", "16:9", "21:9", "Fenster füllen"};
     const char *yes = "An", *no = "Aus";
     *o = 0;
-    if (page == PAGE_START) { if (i == S_LOAD) state_label(set.slot, o, n); if (i == S_VARIANT) snprintf(o, n, "%s", game.variant[variant].name); return; }
+    if (page == PAGE_START) { if (i == S_CONTINUE) state_label(0, o, n); if (i == S_LOAD) state_label(set.slot, o, n); if (i == S_VARIANT) snprintf(o, n, "%s", game.variant[variant].name); return; }
     if (page == PAGE_NET) {
         if (i == N_JOIN) { if (typing) snprintf(o, n, "%s_", set.address); else snprintf(o, n, "%s", *set.address ? set.address : "Adresse eingeben"); }
         else if (i >= N_GAME && i < N_BACK) { NetGame *g = &games[i - N_GAME]; if (g->fits) snprintf(o, n, "%s, %d Spieler", g->address, g->players); else snprintf(o, n, "%s (andere Fassung)", g->address); }
@@ -104,6 +104,7 @@ static void value(int i, char *o, int n) {
         return;
     }
     switch (i) {
+    case M_LEARN: snprintf(o, n, "%s", set.learn ? yes : no); break;
     case M_START: snprintf(o, n, "%s", set.start ? yes : no); break;
     case M_FULL: snprintf(o, n, "%s", set.fullscreen ? yes : no); break;
     case M_ASPECT: snprintf(o, n, "%s", aspect[set.aspect]); break;
@@ -156,6 +157,7 @@ static int change(int i, int d) {
     int wide = rm_wide, sky = rm_sky, smooth = rm_smooth, scale = rm_scale;
     switch (i) {
     case M_START: set.start ^= 1; return DO_NOTHING;
+    case M_LEARN: set.learn ^= 1; menu_note("Gilt ab dem nächsten Start."); return DO_NOTHING;
     case M_FULL: set.fullscreen ^= 1; return DO_WINDOW;
     case M_ASPECT: set.aspect = (set.aspect + d + ASPECT_N) % ASPECT_N; return DO_NOTHING;
     case M_INTEGER: set.integer ^= 1; return DO_NOTHING;
@@ -204,7 +206,7 @@ static void open_page(int p) {
     while (header(sel) || hidden(sel)) sel++;
 }
 void menu_note(const char *s) { snprintf(note, sizeof note, "%s", s); }
-void menu_start(void) { menu_open = starting = 1; open_page(PAGE_START); *note = 0; nav_old = ~0; wait_release = 0; SDL_GetGlobalMouseState(&gx, &gy); }
+void menu_start(void) { menu_open = starting = 1; can_continue = state_exists(0); open_page(PAGE_START); *note = 0; nav_old = ~0; wait_release = 0; SDL_GetGlobalMouseState(&gx, &gy); }
 static void join(const char *address) {
     if (address != set.address) snprintf(set.address, sizeof set.address, "%s", address);
     settings_save();
@@ -229,6 +231,7 @@ static void step_who(int dev, int d) { set.who[dev] = (set.who[dev] + d + WHO_OF
 static Bind *bind_at(int i, int s) { return page == PAGE_KEYS2 ? s ? 0 : &set.key2[i] : table() ? &table()[i][s] : 0; }
 static int enter(void) {
     if (page == PAGE_START) switch (sel) {
+    case S_CONTINUE: settings_save(); return DO_CONTINUE;
     case S_PLAY: settings_save(); return DO_PLAY;
     case S_VARIANT: return change(sel, 1);
     case S_LOAD: settings_save(); return DO_LOAD;
@@ -398,7 +401,7 @@ void menu_draw(SDL_Renderer *r) {
         row_y[i] = y;
         if (hidden(i)) { y -= row_h; continue; }
         if (small) {
-            static const char *start_label[S_N] = {"Spielen", "Auswahl", "Stand laden", "Mehrspieler im Netzwerk", "Einstellungen", "Beenden"};
+            static const char *start_label[S_N] = {"Weitermachen", "Spielen", "Auswahl", "Stand laden", "Mehrspieler im Netzwerk", "Einstellungen", "Beenden"};
             static const char *net_label[N_N] = {"Spiel eröffnen", "Beitreten", "Gefunden", "Gefunden", "Gefunden", "Gefunden", "Zurück"};
             static const char *lobby_label[L_N] = {"Adresse", "Spieler", "Los geht's", "Abbrechen"};
             if (i == sel) fill(r, box_x + cw, y, box_w - 2 * cw, row_h, 0xFF2C4A78);

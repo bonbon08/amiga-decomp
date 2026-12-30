@@ -3,6 +3,8 @@
 #include <SDL.h>
 #include "amiga.h"
 #include "remaster.h"
+#define FONT_W 14                             /* wie in font.h */
+#define FONT_H 28
 
 /* Aktionen, die sich auf Tasten und Controllerknoepfe legen lassen */
 enum { A_UP, A_DOWN, A_LEFT, A_RIGHT, A_FIRE, A_FIRE2, A_SPACE, A_ESC, A_RETURN, A_MOUSE, A_AUTO, A_SAVE, A_LOAD, A_MENU, A_KBD, A_N };
@@ -21,6 +23,7 @@ enum { SRC_ALL, SRC_KEYBOARD, SRC_PAD, SRC_RAW };
 enum { WHO_AUTO, WHO_OFF = 5 };              /* dazwischen Spieler 1 bis 4 */
 typedef struct {
     int fullscreen, aspect, integer, volume, port1, source, autofire, slot;
+    int learn;                               /* weiterlernen: Interpretiertes merken und beim naechsten Start einbauen */
     int start;                               /* Startmenue zeigen */
     char address[64];                        /* zuletzt beigetretenes Netzwerkspiel */
     int wide, sky, smooth, scale;            /* -1: wie auf der Befehlszeile */
@@ -58,7 +61,7 @@ void input_key(const SDL_KeyboardEvent *k);
 void input_release(void);                     /* alles loslassen, Gehaltenes bis zum Loslassen ignorieren */
 
 /* Menue */
-enum { DO_NOTHING, DO_CLOSE, DO_RESTART, DO_QUIT, DO_STEP, DO_AUDIO, DO_TONE, DO_WINDOW, DO_MENU, DO_SAVE, DO_LOAD, DO_SOURCE, DO_PLAY, DO_TITLE, DO_NET };
+enum { DO_NOTHING, DO_CLOSE, DO_RESTART, DO_QUIT, DO_STEP, DO_AUDIO, DO_TONE, DO_WINDOW, DO_MENU, DO_SAVE, DO_LOAD, DO_SOURCE, DO_PLAY, DO_TITLE, DO_NET, DO_CONTINUE };
 extern int menu_open;
 extern int starting;                          /* Startmenue: dahinter spielt sich das Spiel selbst */
 void menu_start(void);                       /* Startmenue zeigen */

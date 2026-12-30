@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .m68k2c import ALL, CC, CC_READS, Illegal, Literal, Symbolic, emit, length020
 
@@ -213,14 +213,14 @@ class Translator:
                 items[a] = _emit(layer, a)
             except (Illegal, KeyError):
                 self.skipped += 1
-        # ueberlappende Befehle: der fruehere gewinnt
-        order, last = [], -1
+        # ueberlappende Befehle (Sprung mitten in einen anderen): der spaetere kommt in ein eigenes Stueck
+        order, last, inner = [], -1, set()
         for a in sorted(items):
             if a >= last:
                 order.append(a)
                 last = items[a].pos
             else:
-                self.skipped += 1
+                inner.add(a)
         have = set(order)
         leaders = {x.target for a in order if (x := items[a]).target is not None}
         runs: list[list[int]] = []
@@ -241,6 +241,8 @@ class Translator:
             for part in self._parts(layer, run, leaders):
                 leaders.add(part[0])
                 self._chunk(layer, items, part, leaders & have)
+        if inner:
+            self.add(replace(layer, insns=inner))
 
     @staticmethod
     def _parts(layer: Layer, run: list[int], leaders: set[int]) -> list[list[int]]:

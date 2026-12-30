@@ -17,7 +17,11 @@ RUNTIME = Path(__file__).parent / "runtime"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "amidecomp"
 PROFILES = Path(__file__).parent / "profiles"
 DEMOS = Path(__file__).parent / "demos"
-SOURCES = ["cpu.c", "cpu020.c", "recomp.c", "amiga.c", "hle.c", "dos.c", "main.c", "window.c", "menu.c", "input.c", "remaster.c", "profile.c", "objects.c", "state.c", "net.c", "script.c"]
+SOURCES = ["cpu.c", "cpu020.c", "recomp.c", "amiga.c", "hle.c", "dos.c", "main.c", "window.c", "menu.c", "input.c", "remaster.c", "profile.c", "objects.c", "state.c", "net.c", "script.c", "learn.c"]
+# Das traegt jedes Programm bei sich, um spaeter Gelerntes selbst einzubauen (nachbau.py)
+TOOLS = ["__init__.py", "m68k2c.py", "recomp.py", "explore.py", "nachbau.py"]
+TOOL_HEADERS = ["cpu.h", "cpu_ops.h", "recomp.h"]
+SHARED = "ram codepage hw_read hw_write code_written exception set_sr do_rte hw_reset op020 bcc_long cpu cpu_trace cpu_vector hw_touched interp_step"
 
 
 class PortError(Exception):
@@ -57,22 +61,33 @@ def compile_all(units: dict[str, str], flags: list[str], jobs: int = 3) -> list[
 
 def _embed_source(files: dict[str, Path], args: list[str]) -> str:
     """C-Datei mit eingebauten Dateien (.incbin) und Startoptionen; ohne Angaben leer."""
-    def text(s: str) -> str:
-        return '"' + "".join(chr(b) if 32 <= b < 127 and b not in b'"\\\\?' else f"\\{b:03o}" for b in s.encode()) + '"'
+    out, rows = _incbin(files)
+    out.append(f"const Embedded embedded[] = {{{''.join(rows)}{{0, 0, 0}}}};")
+    out.append(f"const char *const embedded_args[] = {{{''.join(_text(a) + ', ' for a in args)}0}};")
+    return "\n".join(out) + "\n"
 
-    out = ['#include "amiga.h"']
-    rows = []
+
+def _tool_source() -> str:
+    root = Path(__file__).parent
+    out, rows = _incbin({**{f"amidecomp/{n}": root / n for n in TOOLS}, **{n: RUNTIME / n for n in TOOL_HEADERS}})
+    return "\n".join([*out, f"const Embedded tools[] = {{{''.join(rows)}{{0, 0, 0}}}};", ""])
+
+
+def _text(s: str) -> str:
+    return '"' + "".join(chr(b) if 32 <= b < 127 and b not in b'"\\\\?' else f"\\{b:03o}" for b in s.encode()) + '"'
+
+
+def _incbin(files: dict[str, Path]) -> tuple[list[str], list[str]]:
+    out, rows = ['#include "amiga.h"'], []
     for i, (name, path) in enumerate(files.items()):
         real = str(path.resolve())
         if any(c in real for c in '"\\\n'):
             raise PortError(f"Pfad mit Sonderzeichen: {real}")
         out.append(f"/* {hashlib.sha256(path.read_bytes()).hexdigest()} */")   # Inhalt gehoert zum Cache-Schluessel
         asm = f'.section .rodata\n.balign 16\nres{i}:\n.incbin "{real}"\nres{i}_end:\n.byte 0\n.previous\n'
-        out.append(f"__asm__({text(asm)}); extern const u8 res{i}[], res{i}_end[];")
-        rows.append(f"{{{text(name)}, res{i}, res{i}_end}}, ")
-    out.append(f"const Embedded embedded[] = {{{''.join(rows)}{{0, 0, 0}}}};")
-    out.append(f"const char *const embedded_args[] = {{{''.join(text(a) + ', ' for a in args)}0}};")
-    return "\n".join(out) + "\n"
+        out.append(f"__asm__({_text(asm)}); extern const u8 res{i}[], res{i}_end[];")
+        rows.append(f"{{{_text(name)}, res{i}, res{i}_end}}, ")
+    return out, rows
 
 
 SDL_VERSION = "2.32.10"
@@ -244,6 +259,7 @@ def build(exe: Path, layers: list[recomp.Layer], embed: str | None = None, sdl_c
     units = {n: (RUNTIME / n).read_text() for n in SOURCES}
     units["interp.c"] = m68k2c.interpreter_source()
     units |= tr.units()
+    units["werkzeug.c"] = _tool_source()
     headers = [h.read_text() for h in sorted(RUNTIME.glob("*.h"))]
     build_id = hashlib.sha256("\0".join([*(units[n] for n in sorted(units)), *headers]).encode()).hexdigest()[:16]
     units["embed.c"] = (embed or _embed_source({}, [])) + f"const unsigned long long build_id = 0x{build_id}ull;\n"
@@ -251,9 +267,12 @@ def build(exe: Path, layers: list[recomp.Layer], embed: str | None = None, sdl_c
     if embed is None:
         (exe.parent / "code.c").write_text(tr.source())
     objs = compile_all(units, cflags)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    names = CACHE / "gemeinsam.txt"                          # diese Namen brauchen dazugeladene Teile
+    names.write_text("{ " + " ".join(f"{n};" for n in SHARED.split()) + " };\n")
     tmp = exe.with_name(f".{exe.name}.{os.getpid()}")       # ein laufendes Spiel nicht ueberschreiben
     subprocess.run([_tool("gcc", "clang"), *(["-s"] if embed else []), "-o", str(tmp), *map(str, objs),
-                    *[f for f in sdl if f[:2] not in ("-I", "-D")], "-lm", "-lpthread"], check=True)
+                    *[f for f in sdl if f[:2] not in ("-I", "-D")], "-lm", "-lpthread", "-ldl", f"-Wl,--dynamic-list={names}"], check=True)
     tmp.replace(exe)
     return tr
 

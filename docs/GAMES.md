@@ -41,6 +41,18 @@ wurde er bisher benutzt. Die Steuerung merkt sich das Programm je Spiel.
 
 Grenzen: Startet eine Diskette über AmigaDOS, übernimmt ein kleiner Nachbau (Dateien, Startdatei, Fenster- und Grafikaufrufe, soweit die getesteten Spiele sie brauchen). Workbench-Programme laufen nicht. OCS/PAL, 1 MB Chip-RAM, CPU-Zeit auf Rasterzeilen genau, keine Kollisionsregister.
 
+## Weitermachen und Weiterlernen
+
+Beim Schließen (auch beim Wechsel ins Startmenü) sichert das Programm den Spielstand von selbst. Beim nächsten Start steht oben im Startmenü „Weitermachen“.
+Die neun Plätze für F5/F9 bleiben davon unberührt. Wer ein neues Spiel beginnt und es nach weniger als 30 Sekunden wieder schließt, behält den alten Stand.
+Netzwerkspiele werden nicht gesichert.
+
+Was beim Spielen noch der Interpreter ausführen musste, merkt sich das Programm. Beim nächsten Start übersetzt es genau diesen Teil und lädt ihn dazu;
+gibt es nichts Neues, entfällt der Schritt. Esc überspringt ihn. Dafür müssen `python3` (ab 3.11) und `gcc` oder `clang` installiert sein, sonst läuft das Spiel wie bisher.
+Programmdatei und Spielstände ändern sich nicht: Alles Gelernte liegt daneben unter `~/.local/share/amidecomp/KENNUNG/gelernt/` und darf jederzeit gelöscht werden.
+Es enthält Code aus dem Spiel, also nicht weitergeben. Abschalten: „Weiterlernen“ in den Einstellungen oder `--no-learn`. Im Netzwerkspiel gilt nur
+der Code der Programmdatei, damit alle Rechner gleich laufen.
+
 ## Startmenü
 
 Das fertige Programm beginnt mit einem Menü: Spielen, Stand laden, Mehrspieler im Netzwerk, Einstellungen, Beenden. Dahinter läuft das Spiel als Vorführung.

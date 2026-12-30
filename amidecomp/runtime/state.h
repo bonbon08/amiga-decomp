@@ -7,7 +7,7 @@ enum { ST_SIZE, ST_SAVE, ST_LOAD };
 typedef struct { int mode; u8 *buf; size_t pos; } State;
 #define ST(s, v) st(s, &(v), sizeof(v))
 #define FNV 1469598103934665603ull
-#define SLOTS 9
+#define SLOTS 9                               /* dazu Platz 0: beim Schliessen von selbst gesichert */
 void st(State *s, void *p, size_t n);
 u64 fnv(const void *p, size_t n, u64 h);
 void amiga_state(State *s);
@@ -30,5 +30,6 @@ const char *state_unpack(const u8 *data, size_t n);
 void save_base(char *out, int max);           /* Ordner fuer Geschriebenes */
 void save_apart(int on);                      /* Wegwerfordner statt der eigenen Spielstaende */
 void state_path(int slot, char *out, int max);
+int state_exists(int slot);
 void state_label(int slot, char *out, int max);
 #endif

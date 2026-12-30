@@ -43,6 +43,17 @@ used it so far. The controls are remembered per game.
 Limits: if a disk boots through AmigaDOS, a small recreation takes over (files, startup script, window and graphics calls as far as the tested games need them). Workbench programs do not run. OCS/PAL, 1 MB chip RAM, CPU timing accurate to raster lines,
 no collision registers.
 
+## Continue and keep learning
+
+When you close the program (or go back to the start menu) it saves the game by itself. Next time the start menu offers "Weitermachen" (continue) at the top.
+The nine slots for F5/F9 are not touched. If you start a new game and close it within 30 seconds, the older state is kept. Network games are not saved.
+
+The program remembers whatever the interpreter still had to run. On the next start it translates exactly that part and loads it; if there is nothing new, the step
+is skipped. Esc skips it too. This needs `python3` (3.11 or newer) and `gcc` or `clang`; without them the game runs as before.
+The program file and your saves do not change: everything learned is stored next to them in `~/.local/share/amidecomp/ID/gelernt/` and can be deleted at any time.
+It contains code of the game, so do not share it. To switch it off use "Weiterlernen" in the settings or `--no-learn`. Network games only use the code in the
+program file, so that all computers run alike.
+
 ## Start menu
 
 The finished program opens with a menu (in German): play, load a state, network multiplayer, settings, quit. The game runs behind it as a demo. If a profile

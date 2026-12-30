@@ -391,10 +391,15 @@ static void task_turn(Cpu *c) {              /* nach Interrupts und Signalen */
     T.slice = 0;
     if (to >= 0) task_switch(c, to);
 }
+static void cause(u32 irq) {                  /* Software-Interrupt vormerken */
+    if (R8(irq + 8) != 11 && D.n_soft < 16) { W8(irq + 8, 11); D.soft[D.n_soft++] = irq; }
+    hw_write(0xDFF09C, 0x8004, 2); hw_write(0xDFF09A, 0x8004, 2);
+}
 static void put_msg(u32 port, u32 msg) {
     W8(msg + 8, 5);
     insert(R32(port + 0x1C), msg);
     if (!(R8(port + 14) & 3)) signal_task(R32(port + 16), 1u << (R8(port + 15) & 31));
+    else if ((R8(port + 14) & 3) == 1 && R32(port + 16)) cause(R32(port + 16));      /* PA_SOFTINT */
 }
 static void reply(u32 msg) { u32 p = R32(msg + 14); if (p) { put_msg(p, msg); W8(msg + 8, 7); } wake(); }
 
@@ -686,7 +691,8 @@ static void library(int k, u32 pos, const char *name, int version) {
     W8(a + 8, 9); W32(a + 10, s); W16(a + 16, 1020); W16(a + 18, pos); W16(a + 20, version); W16(a + 32, 1);
 }
 /* Der Bootblock hat die dos.library gefunden und springt sie an */
-void dos_boot(Cpu *c) {
+enum { DEV_NONE, DEV_DISK, DEV_TIMER, DEV_INPUT, DEV_CONSOLE, DEV_AUDIO, DEV_OTHER };
+void dos_boot(Cpu *c, int start) {
     static const char *names[] = {"dos.library", "graphics.library", "intuition.library", "ciaa.resource", "ciab.resource", "andere"};
     static const int size[] = {0x40, 0x200, 0x100, 0x40, 0x40, 0x100};
     memset(&D, 0, sizeof D); memset(&T, 0, sizeof T);
@@ -737,6 +743,12 @@ void dos_boot(Cpu *c) {
         int f = open_file("*", 0, 0);
         u32 h = get(48, 0);
         W32(h + 0x24, f + 1); W32(D.proc + 0x9C + i * 4, h >> 2); W32(D.cli + 0x1C + i * 12, h >> 2);
+    }
+    if (!start) {                                /* Bootblock: laeuft als dieser Prozess, kein Startskript */
+        u32 io = c->a[1];
+        W32(io + 0x14, D.base[L_MISC]); W32(io + 0x18, DEV_DISK << 8);
+        hw_write(0xDFF09A, 0xC000 | 0x2008 | 0x20, 2); hw_write(0xBFED01, 0x88, 1);
+        return;
     }
     int f = open_file("s:startup-sequence", 0, 0);
     if (f >= 0) { D.len = file_read(f, (u8 *)D.script, sizeof D.script); D.fh[f].used = 0; }
@@ -905,7 +917,6 @@ int dos_trap(Cpu *c, u32 id) {
 }
 
 /* -- Geraete ----------------------------------------------------------- */
-enum { DEV_NONE, DEV_DISK, DEV_TIMER, DEV_INPUT, DEV_CONSOLE, DEV_AUDIO, DEV_OTHER };
 static u32 open_device(const char *name, u32 unit, u32 io) {
     int d = !strcmp(name, "trackdisk.device") ? DEV_DISK : !strcmp(name, "timer.device") ? DEV_TIMER : !strcmp(name, "input.device") ? DEV_INPUT : !strcmp(name, "console.device") ? DEV_CONSOLE : !strcmp(name, "audio.device") ? DEV_AUDIO : DEV_OTHER;
     W32(io + 0x14, D.base[L_MISC]); W32(io + 0x18, d << 8 | (unit & 15)); W8(io + 31, 0);
@@ -1021,8 +1032,7 @@ int dos_exec(Cpu *c, int off, u32 id, u32 *r) {
     case 138: if (T.t[T.me].forbid) T.t[T.me].forbid--; return 1;
     case 114: return 1;
     case 180:                                    /* Cause */
-        if (R8(a[1] + 8) != 11 && D.n_soft < 16) { W8(a[1] + 8, 11); D.soft[D.n_soft++] = a[1]; }
-        hw_write(0xDFF09C, 0x8004, 2); hw_write(0xDFF09A, 0x8004, 2);
+        cause(a[1]);
         return 1;
     case 162: { u32 v = EXEC + 0x54 + d[0] * 12; *r = R32(v + 8); W32(v + 8, a[1]); W32(v, a[1] ? R32(a[1] + 14) : 0); W32(v + 4, a[1] ? R32(a[1] + 18) : 0); return 1; }
     case 168: case 174: {                        /* AddIntServer, RemIntServer */
@@ -1109,7 +1119,7 @@ int dos_exec(Cpu *c, int off, u32 id, u32 *r) {
     case 498: str_at(a[1], s, sizeof s); *r = open_library(a[1]); return 1;
     case 414: return 1;
     case 444: str_at(a[0], s, sizeof s); *r = open_device(s, d[0], a[1]); return 1;
-    case 450: return 1;
+    case 450: { u32 u = R32(a[1] + 0x18); if (u && u < 16 && R32(a[1] + 0x14) == D.base[L_MISC]) snd_io(a[1], 9); W32(a[1] + 0x14, ~0u); return 1; }     /* audio.device: Kanaele frei, laufende Auftraege enden */
     case 456: *r = begin_io(a[1], 1); if (*r == ~0u) { c->a[7] -= 0; W8(a[1] + 30, 0); c->pc = ROM + 474 / 6 * 8; return 2; } return 1;
     case 462: begin_io(a[1], 0); return 1;
     case 468: *r = R8(a[1] + 8) == 5 && R8(a[1] + 30) == 0 ? 0 : a[1]; return 1;

@@ -88,6 +88,7 @@ hexadecimal. Rules with addresses only apply while the processor is working in t
 | `blankdisk`, `borrow FROM TO BYTES DISK` | add an empty disk; insert a disk only while the game is in that range |
 | `savedisk NAME` | save disk for games that save through AmigaDOS |
 | `type TEXT` | answer a question in the AmigaDOS console (one per line) |
+| `os` | the game boots without AmigaDOS but needs tasks, interrupt servers or system graphics |
 | `nodisks` | nobody has to swap disks: removes the menu row |
 | `variant ORDER NAME` | choice in the start menu: order of the disks, for example `132` |
 | `nowide TEXT` | why there is no widescreen |

@@ -233,3 +233,29 @@ def test_skipped_copper_move_still_stops(exe, tmp_path):
     w, h = map(int, size.split())
     mid = [px[(y * w + w // 2) * 3:][:3] for y in (h // 4, h // 2, h - 20)]
     assert all(p[2] > 200 and p[0] < 50 for p in mid)
+
+
+def test_initbitmap_uses_words(exe, tmp_path):
+    """Breite und Hoehe sind Worte: Reste im oberen Halbregister duerfen nicht stoeren (Eye of the Beholder)."""
+    data, fix = b"graphics.library\0", []
+    code = open_lib(0, fix, b"") + bytes.fromhex("2c40 41f900070000 7005 223c00010010 243c00050010 4eaefe7a 60fe".replace(" ", ""))
+    run(exe, program(tmp_path, code, data, fix), "--frames", 60, "--dump", tmp_path / "r")
+    ram = (tmp_path / "r").read_bytes()
+    assert struct.unpack(">HHBB", ram[0x70000:0x70006]) == (2, 16, 0, 5)
+
+
+def test_softint_port(exe, tmp_path):
+    """PutMsg an einen Port mit PA_SOFTINT ruft die Interruptroutine auf (Hanse)."""
+    port_, irq, msg, fix = 0x70000, 0x70100, 0x70200, []
+    code = b""
+    for at, v in ((port_ + 20, port_ + 24), (port_ + 28, port_ + 20), (port_ + 16, irq), (irq + 14, 0x70300)):
+        code += struct.pack(">HII", 0x23FC, v, at)
+    code += struct.pack(">HHI", 0x33FC, 0x0100, port_ + 14)                    # mp_Flags = PA_SOFTINT
+    code += bytes.fromhex("45fa001c 23ca") + struct.pack(">I", irq + 18) + bytes.fromhex("2c780004 41f9") + struct.pack(">I", port_)
+    code += bytes.fromhex("43f9") + struct.pack(">I", msg) + bytes.fromhex("4eaefe92 60fe")
+    at = code.index(bytes.fromhex("45fa001c"))
+    code = code[:at + 2] + struct.pack(">H", len(code) - at - 2) + code[at + 4:] + bytes.fromhex("5291 4e75")     # addq.l #1,(a1); rts
+    data, fix = b"x\0", []
+    lead = open_lib(0, fix, b"")
+    run(exe, program(tmp_path, lead + code, data, fix), "--frames", 60, "--dump", tmp_path / "r")
+    assert struct.unpack(">I", (tmp_path / "r").read_bytes()[0x70300:0x70304])[0] == 1

@@ -478,7 +478,8 @@ static void ciab_prb(u8 v) {
             drive[i].cyl += v & 2 ? -1 : 1;
             if (drive[i].cyl < 0) drive[i].cyl = 0;
             if (drive[i].cyl > 81) drive[i].cyl = 81;
-            if (drive[i].data) drive[i].change = 0;
+            /* Frisch eingelegt laeuft die Diskette erst hoch: /RDY bleibt noch kurz aus (Flashback wartet genau darauf) */
+            if (drive[i].data) { if (drive[i].change && drive[i].motor) drive[i].motor = frame_count + 7; drive[i].change = 0; }
         }
     }
 }
@@ -488,7 +489,7 @@ static u8 ciaa_pra(void) {
     if (d >= 0) {
         if (drive[d].change || !drive[d].data) v &= ~4;
         if (!drive[d].cyl) v &= ~16;
-        if ((drive[d].motor || d) && drive[d].data) v &= ~32;       /* DF1 bis DF3 melden bei stehendem Motor ihre Kennung */
+        if ((drive[d].motor ? drive[d].motor <= frame_count + 1 : d) && drive[d].data) v &= ~32;       /* DF1 bis DF3 melden bei stehendem Motor ihre Kennung */
     }
     if ((joy[0] | auto_joy[0]) & 16) v &= ~64;
     if ((joy[1] | auto_joy[1]) & 16) v &= ~128;

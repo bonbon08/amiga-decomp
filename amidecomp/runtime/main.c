@@ -114,7 +114,7 @@ int main(int argc, char **given) {
         else if (ARG("--dump-sounds")) sounds = argv[++i];
         else if (!strcmp(argv[i], "--interpret")) use_translated = 0;
         else if (!strcmp(argv[i], "--real-disk")) turbo_disk = 0;
-        else if (!strcmp(argv[i], "-v")) verbose = 1;
+        else if (!strcmp(argv[i], "-v")) verbose++;
         else if (disk_insert(argv[i])) { if (!disk) disk = argv[i]; }       /* bis vier Laufwerke, weitere zum Wechseln */
         else { fprintf(stderr, "Diskette %s nicht lesbar\n", argv[i]); return 1; }
     }

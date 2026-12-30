@@ -11,6 +11,7 @@ typedef struct {
     int n_variants;
     int input, port1, players, mouse;        /* Vorgaben der Steuerung, -1: keine; players: so viele kennt das Spiel gleichzeitig */
     int blank;                   /* zusaetzliche leere Diskette fuer Spielstaende */
+    int os;                      /* Bootprogramm braucht das ganze System (Tasks, Interrupts, Grafik) */
     int auto_disk;               /* 2: niemand muss je eine Diskette wechseln */
 } Game;
 extern Game game;

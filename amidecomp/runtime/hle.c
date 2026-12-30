@@ -3,6 +3,7 @@
 #include "amiga.h"
 #include "state.h"
 #include "dos.h"
+#include "profile.h"
 
 #define EXEC 0x0C00u
 #define FAKE 0x1C00u              /* gemeinsame Basis aller uebrigen Bibliotheken */
@@ -102,6 +103,13 @@ static void mem_list(void) {
     }
     W32(prev, list + 4); W32(list + 4, 0); W32(list + 8, prev);
 }
+static void os_memory(void) {
+    n_gap = 0;
+    gap_free(BOOT_STACK, 0x80000 - BOOT_STACK - 0x100); gap_free(0x80000, CHIP_SIZE - 0x80000 - 0x1000);
+#if AGA
+    gap_free(CHIP_SIZE, RAM_SIZE - CHIP_SIZE - 0x1000);
+#endif
+}
 void hle_boot(void) {
     heap[0].low = 0x80000; heap[0].high = 0xFF000;
     heap[1].low = BOOT_STACK; heap[1].high = 0x6FF00;
@@ -137,6 +145,7 @@ void hle_boot(void) {
     cpu.usp -= 4; W32(cpu.usp, ROM + 0x9000);
     set_sr(&cpu, 0);
     cpu.pc = BOOT + 12;
+    if (game.os) { os_memory(); dos_boot(&cpu, 0); }
 }
 static u32 do_io(u32 io) {
     int cmd = R16(io + 0x1C) & 0xFF;
@@ -153,6 +162,7 @@ static u32 do_io(u32 io) {
 }
 int hle_call(Cpu *c) {
     u32 id = c->pc - ROM, *d = c->d, *a = c->a;
+    if (verbose > 1 && id < 0x7000) fprintf(stderr, "[ruf] %d %x -%d d0 %x d1 %x a0 %x a1 %x von %x\n", frame_count, id >> 12, (id & 0xFFF) / 8 * 6, d[0], d[1], a[0], a[1], a[7] < RAM_SIZE - 4 ? R32(a[7]) : 0);
     if (id >= 0x8000 && id < 0x9000) {          /* unbehandelter Vektor */
         int v = (id - 0x8000) / 8;
         if (dos_on && v >= 25 && v <= 31) return dos_interrupt(c, v - 24);
@@ -173,12 +183,8 @@ int hle_call(Cpu *c) {
     }
     if (dos_on && id >= 0x9100 && dos_trap(c, id)) return 1;
     if (id == 0x9010 && !dos_on) {               /* RomTag der dos.library: ab hier uebernimmt der AmigaDOS-Ersatz */
-        n_gap = 0;
-        gap_free(BOOT_STACK, 0x80000 - BOOT_STACK - 0x100); gap_free(0x80000, CHIP_SIZE - 0x80000 - 0x1000);
-#if AGA
-        gap_free(CHIP_SIZE, RAM_SIZE - CHIP_SIZE - 0x1000);
-#endif
-        dos_boot(c);
+        os_memory();
+        dos_boot(c, 1);
         return 1;
     }
     if (id == 0x9000 && !d[0] && (a[0] && a[0] < RAM_SIZE || a[0] == ROM + 0x9010)) {   /* Bootblock nennt in a0 die Startadresse */

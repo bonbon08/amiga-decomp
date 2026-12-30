@@ -1,0 +1,5 @@
+# North & South (1 Diskette)
+name North & South
+os
+input joystick
+players 2

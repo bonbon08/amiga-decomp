@@ -35,6 +35,7 @@ int profile_line(const char *line) {
     else if (!strncmp(line, "info ", 5)) copy(game.info, sizeof game.info, line + 5);
     else if (!strncmp(line, "nowide ", 7)) copy(game.no_wide, sizeof game.no_wide, line + 7);
     else if (!strncmp(line, "disk ", 5)) ;                       /* Kennung: wertet nur der Bauvorgang aus */
+    else if (!strncmp(line, "os", 2) && line[2] <= 32) game.os = 1;
     else if (!strncmp(line, "nodisks", 7)) game.auto_disk = 2;
     else if (!strncmp(line, "blankdisk", 9)) game.blank = 1;
     else if (game.n_variants < 4 && sscanf(line, "variant %7[1-9] %n", game.variant[game.n_variants].order, &used) == 1 && used) copy(game.variant[game.n_variants++].name, sizeof game.variant->name, line + used);

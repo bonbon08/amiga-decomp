@@ -86,6 +86,7 @@ Adressen und Bytes sind hexadezimal. Regeln mit Adressen gelten nur, solange der
 | `blankdisk`, `borrow VON BIS BYTES DISKETTE` | leere Diskette anhängen; Diskette nur so lange einlegen, wie das Spiel in diesem Bereich ist |
 | `savedisk NAME` | Spielstanddiskette für Spiele, die über AmigaDOS speichern |
 | `type TEXT` | Frage in der AmigaDOS-Konsole beantworten (je Zeile eine) |
+| `os` | Spiel bootet ohne AmigaDOS, braucht aber Tasks, Interruptserver oder Systemgrafik |
 | `nodisks` | niemand muss Disketten wechseln: Zeile im Menü entfällt |
 | `variant REIHENFOLGE NAME` | Auswahl im Startmenü: Reihenfolge der Disketten, zum Beispiel `132` |
 | `nowide TEXT` | warum es kein Breitbild gibt |

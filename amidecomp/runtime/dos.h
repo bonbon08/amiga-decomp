@@ -4,7 +4,7 @@
 #include "state.h"
 extern int dos_on;                           /* AmigaDOS-Ersatz ist aktiv (dos.c) */
 extern int dos_more;                         /* weitere Prozesse laufen oder liefen */
-void dos_boot(Cpu *c);
+void dos_boot(Cpu *c, int start);
 int dos_interrupt(Cpu *c, int level);
 int dos_trap(Cpu *c, u32 id);
 int dos_exec(Cpu *c, int off, u32 id, u32 *r);

@@ -226,13 +226,13 @@ static int glyph(int ch, int xx, int yy) {
 static u32 topaz(void) {
     u32 g = D.base[L_GFX];
     if (R32(g + 0x9A)) return R32(g + 0x9A);
-    u32 f = get(52 + 12 + 97 * 4 + 96 * 8, 0), loc = f + 64, data = loc + 97 * 4;
+    u32 f = get(64 + 225 * 4 + 224 * 8, 0), loc = f + 64, data = loc + 225 * 4;
     if (!f) return 0;
     memcpy(ram + f + 52, "topaz.font", 10); W32(f + 10, f + 52); W8(f + 8, 12);
-    W16(f + 20, 8); W8(f + 23, 0x43); W16(f + 24, 8); W16(f + 26, 6); W16(f + 28, 1); W8(f + 32, 32); W8(f + 33, 127);
-    W32(f + 34, data); W16(f + 38, 96); W32(f + 40, loc);
-    for (int c = 0; c < 97; c++) { W16(loc + c * 4, (c == 96 ? 0 : c) * 8); W16(loc + c * 4 + 2, 8); }
-    for (int c = 0; c < 96; c++) for (int y = 0; y < 8; y++) { int v = 0; for (int x = 0; x < 8; x++) v = v << 1 | glyph(c + 32, x, y); W8(data + y * 96 + c, v); }
+    W16(f + 20, 8); W8(f + 23, 0x43); W16(f + 24, 8); W16(f + 26, 6); W16(f + 28, 1); W8(f + 32, 32); W8(f + 33, 255);
+    W32(f + 34, data); W16(f + 38, 224); W32(f + 40, loc);
+    for (int c = 0; c < 225; c++) { W16(loc + c * 4, (c == 224 ? 0 : c) * 8); W16(loc + c * 4 + 2, 8); }
+    for (int c = 0; c < 224; c++) for (int y = 0; y < 8; y++) { int v = 0; for (int x = 0; x < 8; x++) v = v << 1 | glyph(c + 32, x, y); W8(data + y * 224 + c, v); }
     W32(g + 0x9A, f);
     return f;
 }
@@ -493,7 +493,7 @@ static int gfx_lib(Cpu *c, int off, u32 id, u32 *r) {
     case 348: W8(a[1] + 26, d[0]); return 1;
     case 354: W8(a[1] + 28, d[0]); return 1;
     case 360: memset(ram + (a[1] & (RAM_SIZE - 1)), 0, 18); W16(a[1] + 12, 0x2C); W16(a[1] + 14, 0x81); return 1;
-    case 390: { u32 w = (d[1] + 15) / 16 * 2; W16(a[0], w); W16(a[0] + 2, d[2]); W8(a[0] + 4, 0); W8(a[0] + 5, d[0]); W16(a[0] + 6, 0); return 1; }
+    case 390: { u32 w = ((d[1] & 0xFFFF) + 15) / 16 * 2; W16(a[0], w); W16(a[0] + 2, (d[2] & 0xFFFF)); W8(a[0] + 4, 0); W8(a[0] + 5, d[0]); W16(a[0] + 6, 0); return 1; }
     case 402: return 1;                          /* WaitBOVP */
     case 408: {                                  /* GetSprite */
         int n = (i16)d[0];
@@ -576,6 +576,12 @@ static void idcmp(u32 w, u32 class, int code, u32 item) {
     W32(m + 36, frame_count / 50); W32(m + 40, frame_count % 50 * 20000); W32(m + 44, w);
     put_msg(R32(w + W_PORT), m);
 }
+static void set_active(u32 w) {               /* samt Kennzeichen WINDOWACTIVE */
+    u32 ib = D.base[L_INT], old = R32(ib + 0x34);
+    if (old && old < RAM_SIZE - 28) W32(old + 24, R32(old + 24) & ~0x2000u);
+    if (w) W32(w + 24, R32(w + 24) | 0x2000);
+    W32(ib + 0x34, w);
+}
 static u32 new_port(int sig) {
     u32 p = get(34, 0);
     int n = -1;
@@ -620,8 +626,11 @@ static void label(u32 rp, const char *s, u32 at, int x, int y, int fg, int bg) {
 }
 static int gad_rect(u32 w, u32 g, int *x, int *y, int *wd, int *h) {
     int f = R16(g + 12), W = (i16)R16(w + 8), H = (i16)R16(w + 10);
+    u32 q = R16(g + 16) & 0x1000 ? R32(w + 36) : 0;                 /* Knopf im Requester: zaehlt ab dessen Ecke */
+    if (q) W = (i16)R16(q + 8), H = (i16)R16(q + 10);
     *x = (i16)R16(g + 4) + (f & 0x10 ? W - 1 : 0); *y = (i16)R16(g + 6) + (f & 8 ? H - 1 : 0);
     *wd = (i16)R16(g + 8) + (f & 0x20 ? W : 0); *h = (i16)R16(g + 10) + (f & 0x40 ? H : 0);
+    if (q) *x += (i16)R16(q + 4), *y += (i16)R16(q + 6);
     return R16(g + 16) & 7;
 }
 static u32 win_rp(u32 w) { return R32(w + 58) ? R32(w + 58) : R32(w + W_RP); }
@@ -698,7 +707,7 @@ static u32 open_window(u32 nw) {
     int x = (i16)R16(nw), y = (i16)R16(nw + 2), W = (i16)R16(nw + 4), H = (i16)R16(nw + 6), sw = (i16)R16(sc + 12), sh = (i16)R16(sc + 14);
     for (int i = 0; i < 8; i += 2) W16(w + 4 + i, R16(nw + i));
     W32(w + 24, fl); W32(w + W_SCREEN, sc); W32(w + W_RP, sc + 0x54); W32(w + 62, R32(nw + 18)); W32(w + 32, R32(nw + 26));
-    W32(w, R32(sc + 4)); W32(sc + 4, w); W32(ib + 0x34, w);
+    W32(w, R32(sc + 4)); W32(sc + 4, w); set_active(w);
     int plain = fl & 0x800 && !x && !y && W >= sw && H >= sh - 12;
     if (!plain) {                                /* eigene Ebene mit Nullpunkt in der Ecke des Fensters */
         dos_more |= 2;
@@ -737,8 +746,8 @@ static void close_window(u32 w) {
     if (R32(w + W_REPLY)) { while ((m = first_of(R32(w + W_REPLY) + 20))) { unlink_node(m); gap_free(m, 56); } gap_free(R32(w + W_REPLY), 34); }
     if (R32(w + 58)) { gap_free(R32(R32(w + W_RP)), 160); gap_free(R32(w + W_RP), 100); W32(w + W_RP, R32(w + 58)); }
     if (R32(w + W_LAYER)) { gap_free(R32(w + W_LAYER), 160); gap_free(R32(w + W_RP), 100); }
+    if (win_active() == w) set_active(R32(sc + 4));
     gap_free(w, W_SIZE);
-    if (win_active() == w) W32(ib + 0x34, R32(sc + 4));
 }
 /* -- Menues -------------------------------------------------------------- */
 static u32 menu_sel(u32 m, int i) { for (; m && i > 0; i--) m = R32(m); return i < 0 ? 0 : m; }
@@ -871,7 +880,7 @@ static u32 gad_at(u32 w, int x, int y) {
     for (u32 g = req ? R32(req + 16) : R32(w + 62); g; g = R32(g)) {
         int gx, gy, wd, h;
         gad_rect(w, g, &gx, &gy, &wd, &h);
-        if (req) gx += (i16)R16(req + 4), gy += (i16)R16(req + 6);
+        if (req && !(R16(g + 16) & 0x1000)) gx += (i16)R16(req + 4), gy += (i16)R16(req + 6);
         if (!(R16(g + 12) & 0x100) && x >= gx && y >= gy && x < gx + wd && y < gy + h) return g;
     }
     return 0;
@@ -880,6 +889,7 @@ static void end_request(u32 w) {
     u32 q = R32(w + 36);
     if (!q) return;
     if (R32(q + 100)) area_save(R32(w + W_SCREEN) + 0xB8, (i16)R16(w + 4) + (i16)R16(q + 4), (i16)R16(w + 6) + (i16)R16(q + 6), R16(q + 8), R16(q + 10), R32(q + 100));
+    if (R32(q + 32)) { gap_free(R32(R32(q + 32) + 12), 100); gap_free(R32(q + 32), 160); W32(q + 32, 0); }
     W32(q + 100, 0); W32(w + 36, R32(q));
     idcmp(w, 0x1000, 0, q);
 }
@@ -954,7 +964,7 @@ static void win_event(int class, int code) {
     if (code == 0x68) {
         u32 hit = win_at(sc, x, y);
         if (G.gadget && (R16(G.gadget + 16) & 7) == 4) { gad_select(w, G.gadget, 0); G.gadget = 0; }
-        if (hit && hit != w) { idcmp(w, 0x80000, 0, 0); W32(ib + 0x34, w = hit); idcmp(w, 0x40000, 0, 0); }
+        if (hit && hit != w) { idcmp(w, 0x80000, 0, 0); set_active(w = hit); idcmp(w, 0x40000, 0, 0); }
         if (!w) return;
         int wx = x - (i16)R16(w + 4), wy = y - (i16)R16(w + 6);
         u32 g = hit ? gad_at(w, wx, wy) : 0;
@@ -1132,10 +1142,21 @@ static int int_lib(Cpu *c, int off, u32 id, u32 *r) {
         u32 q = a[0], w = a[1], rp = R32(w + W_RP);
         dos_more |= 2;
         W32(q, R32(w + 36)); W32(w + 36, q);
+        {                                        /* ReqLayer: Programme zeichnen selbst hinein */
+            u32 l = get(160, 0), lp = get(100, 0); int x = (i16)R16(w + 4) + (i16)R16(q + 4), y = (i16)R16(w + 6) + (i16)R16(q + 6);
+            if (l && lp) {
+                init_rastport(lp); W32(lp + 4, R32(w + W_SCREEN) + 0xB8); W32(lp, l); W32(l + 12, lp);
+                if (R32(rp + 52)) set_font(lp, R32(rp + 52));
+                W16(l + 16, x); W16(l + 18, y); W16(l + 20, x + R16(q + 8) - 1); W16(l + 22, y + R16(q + 10) - 1);
+                W32(q + 32, l);
+            }
+        }
         W32(q + 100, area_save(R32(w + W_SCREEN) + 0xB8, (i16)R16(w + 4) + (i16)R16(q + 4), (i16)R16(w + 6) + (i16)R16(q + 6), R16(q + 8), R16(q + 10), 0));
         solid(rp, (i16)R16(q + 4), (i16)R16(q + 6), (i16)R16(q + 4) + R16(q + 8) - 1, (i16)R16(q + 6) + R16(q + 10) - 1, R8(q + 30), 0);
         if (R32(q + 20)) draw_border(rp, R32(q + 20), (i16)R16(q + 4), (i16)R16(q + 6));
         if (R32(q + 24)) draw_itext(rp, R32(q + 24), (i16)R16(q + 4), (i16)R16(q + 6));
+        for (u32 g = R32(q + 16); g; g = R32(g)) W16(g + 16, R16(g + 16) | 0x1000);
+        draw_gadgets(w, R32(q + 16), -1);
         idcmp(w, 0x80, 0, q); *r = 1; return 1; }
     case 120: end_request(a[1]); return 1;
     case 336: case 342: case 354: case 366: case 306: case 312: case 318: return 1;
@@ -1148,7 +1169,7 @@ static int int_lib(Cpu *c, int off, u32 id, u32 *r) {
     case 414: case 420: return 1;
     case 426: { u32 sc = d[1] ? R32(ib + 0x3C) : a[1]; if (!sc) { *r = 0; return 1; } for (u32 i = 0; i < d[0] && i < 360; i++) W8(a[0] + i, R8(sc + i)); *r = 1; return 1; }
     case 252: case 246: case 282: case 162: return 1;
-    case 450: W32(ib + 0x34, a[0]); return 1;
+    case 450: set_active(a[0]); return 1;
     case 270:                                    /* SetPointer */
         D.sprite[0] = a[1]; D.ptr_h = d[0]; D.ptr_x = (i8)d[2]; D.ptr_y = (i8)d[3];
         place_pointer(); refresh_view(); return 1;

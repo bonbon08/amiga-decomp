@@ -5,7 +5,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from . import decompile, disasm, emu, flux, gfx, hunk, pack, port, sound, turrican2, unpack, viewer
+from . import decompile, disasm, emu, flux, gfx, hunk, pack, port, record, sound, turrican2, unpack, viewer
 from .adf import FS_NAMES, Adf, AdfError, safe_relpath
 
 
@@ -113,22 +113,35 @@ def cmd_unpack(a) -> int:
     return int(failed > 0)
 
 
+def _playable(a) -> bool:
+    """Startfaehige Diskette, aus der sich beim Spielen etwas mitschneiden laesst?"""
+    path = Path(a.input)
+    return not a.no_play and path.is_file() and path.suffix.lower() == ".adf" and Adf.open(path).boot.bootable
+
+
 def cmd_gfx(a) -> int:
     out = Path(a.out)
-    count = 0
+    out.mkdir(parents=True, exist_ok=True)
+    count = pictures = 0
     for name, data in iter_inputs(Path(a.input)):
         for suffix, pic in gfx.convert(data):
             target = out / f"{name}{suffix}.png"
             target.parent.mkdir(parents=True, exist_ok=True)
             pic.image.save(target)
             count += 1
+            pictures += not pic.info.startswith("Icon")
             print(f"{target}: {pic.info}")
     print(f"{count} Bilder konvertiert")
+    if not pictures and _playable(a):
+        print("Auf der Diskette liegen keine offenen Bilder, vermutlich sind sie gepackt. Ich lasse das Spiel laufen und schneide mit ...", flush=True)
+        n, shots = record.graphics([Path(a.input), *map(Path, a.disk or [])], out)
+        print(f"{n} Grafiken in {out / 'grafiken'}, {shots} Bildschirmfotos in {out / 'bildschirm'}")
     return 0
 
 
 def cmd_sound(a) -> int:
     path, out = Path(a.input), Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
     if path.is_file() and path.suffix.lower() == ".adf":
         disk = path.read_bytes()
         if turrican2.detect(disk):
@@ -144,6 +157,10 @@ def cmd_sound(a) -> int:
             title = f' "{f.title}"' if f.title else ""
             print(f"{base}: {f.kind}{title}, {n} Klaenge")
     print(f"{count} Funde")
+    if not count and _playable(a):
+        print("Auf der Diskette liegen keine offenen Klaenge, vermutlich sind sie gepackt. Ich lasse das Spiel laufen und schneide mit ...", flush=True)
+        n = record.sounds([path, *map(Path, a.disk or [])], out)
+        print(f"{n} Klaenge in {out / 'klaenge'}, der ganze Ton in {out / 'mitschnitt.wav'}")
     return 0
 
 
@@ -249,6 +266,11 @@ def add_program_args(s) -> None:
     s.add_argument("--entry", type=num, action="append", help="Einstiegsadresse fuer --raw (mehrfach moeglich)")
 
 
+def add_play_args(s) -> None:
+    s.add_argument("--disk", action="append", help="weitere Diskette desselben Spiels (mehrfach moeglich), falls es zum Mitschneiden laufen muss")
+    s.add_argument("--no-play", action="store_true", help="nur die Diskette durchsuchen, das Spiel nicht laufen lassen")
+
+
 def cmd_port(a) -> int:
     exe = port.port([Path(d) for d in a.adf], Path(a.out), [Path(i) for i in a.input or []], a.frames, a.play)
     print(f"Fertig: {exe} {shlex.join(a.adf)}")
@@ -327,11 +349,13 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("gfx", help="Bilder (ILBM, PBM, Icons, PIK) nach PNG wandeln")
     s.add_argument("input", help="ADF, Ordner oder Einzeldatei")
     s.add_argument("-o", "--out", default="out/gfx")
+    add_play_args(s)
     s.set_defaults(func=cmd_gfx)
 
     s = sub.add_parser("sound", help="Musik und Klaenge (MOD, 8SVX, TFMX, Turrican II) herausholen")
     s.add_argument("input", help="ADF, Ordner oder Einzeldatei")
     s.add_argument("-o", "--out", default="out/sound")
+    add_play_args(s)
     s.set_defaults(func=cmd_sound)
 
     s = sub.add_parser("unpack", help="PowerPacker- und Imploder-Dateien entpacken")

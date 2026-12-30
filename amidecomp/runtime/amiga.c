@@ -415,6 +415,7 @@ static inline int raw_at(u32 p) { return track[p >> 3] >> (~p & 7) & 1; }
 static void build_track(int n, int t) {
     if (track_key == (n << 8 | t)) return;
     track_key = n << 8 | t;
+    if (verbose > 1) fprintf(stderr, "[spur] %d DF%d Diskette %d Spur %d\n", frame_count, n, in_drive[n] + 1, t);
     memset(track, 0xAA, sizeof track);
     track_len = TRACK_BYTES;
     raw_bits = 0;

@@ -84,7 +84,7 @@ hexadecimal. Rules with addresses only apply while the processor is working in t
 | `input joystick\|mouse\|keys`, `port 1\|2`, `players N` | default controls |
 | `hint FROM TO BYTES TEXT` | show a hint |
 | `press FROM TO BYTES maus\|maus2\|feuer\|leer\|return\|escape FRAMES` | press mouse button 1/2, fire, space, return or escape after that many frames |
-| `insert FROM TO BYTES DISK [FRAMES]` | insert a disk automatically |
+| `insert FROM TO BYTES DISK [FRAMES]` | insert a disk automatically; `@ADDRESS` instead of the number reads it from memory |
 | `blankdisk`, `borrow FROM TO BYTES DISK` | add an empty disk; insert a disk only while the game is in that range |
 | `savedisk NAME` | save disk for games that save through AmigaDOS |
 | `type TEXT` | answer a question in the AmigaDOS console (one per line) |

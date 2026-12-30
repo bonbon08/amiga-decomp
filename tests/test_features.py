@@ -228,6 +228,23 @@ def test_profile_presses_button(exe, tmp_path):
     assert fire("--profile", prof) == {False}
 
 
+def test_profile_inserts_disk_from_memory(exe, tmp_path):
+    """"insert ... @ADRESSE" liest die Nummer der verlangten Diskette aus dem Speicher (Flashback)."""
+    a, b = boot_disk(tmp_path / "a.adf"), boot_disk(tmp_path / "b.adf", 1)
+    run(exe, a, b, "--frames", 30, "--dump", tmp_path / "ram")
+    ram, code = (tmp_path / "ram").read_bytes(), bytes.fromhex("203c0000000041f900003000")
+    at, prof = ram.find(code), tmp_path / "p.txt"
+
+    def current(number):
+        where = next(i for i in range(at, at + 0x400) if ram[i] == number)
+        prof.write_text(f"insert {at:x} {at + 0x40:x} {code.hex()} @{where:x} 3\n")
+        run(exe, a, b, "--frames", 30, "--profile", prof, "--save-state", tmp_path / "st")
+        return (tmp_path / "st").read_bytes()
+    first, second = current(1), current(2)
+    run(exe, a, b, "--frames", 30, "--save-state", tmp_path / "st")
+    assert first == (tmp_path / "st").read_bytes() != second
+
+
 def test_profiles_are_valid():
     ids = {}
     for p in sorted(port.PROFILES.glob("*.txt")):

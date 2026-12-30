@@ -29,7 +29,7 @@ int profile_line(const char *line) {
     static const struct { const char *name; int joy, bit, key; } what[] = {
         {"maus", 0, 16, -1}, {"maus2", 0, 32, -1}, {"feuer", 1, 16, -1}, {"leer", 0, 0, 0x40}, {"return", 0, 0, 0x44}, {"escape", 0, 0, 0x45}};
     char hex[96], word[16];
-    unsigned lo, hi;
+    unsigned lo, hi, from;
     int used = 0, a = 0, b = 0;
     if (!strncmp(line, "name ", 5)) copy(game.name, sizeof game.name, line + 5);
     else if (!strncmp(line, "info ", 5)) copy(game.info, sizeof game.info, line + 5);
@@ -60,6 +60,9 @@ int profile_line(const char *line) {
             goto add;
         }
         return 0;
+    } else if (n_rules < RULES && sscanf(line, "insert %x %x %95s @%x %d", &lo, &hi, hex, &from, &b) >= 4) {      /* die Nummer steht im Speicher */
+        rule[n_rules].kind = R_INSERT; rule[n_rules].disk = -(int)(from % RAM_SIZE) - 2; rule[n_rules].wait = b ? b : 25;
+        goto add;
     } else if (n_rules < RULES && sscanf(line, "insert %x %x %95s %d %d", &lo, &hi, hex, &a, &b) >= 4) {
         rule[n_rules].kind = R_INSERT; rule[n_rules].disk = a - 1; rule[n_rules].wait = b ? b : 25;
         goto add;
@@ -104,7 +107,7 @@ void profile_frame(void) {
         if (!there) rule[i].count = 0;
         if (!in || ++rule[i].count < rule[i].wait) continue;
         rule[i].count = 0;
-        if (rule[i].kind == R_INSERT) disk_swap(rule[i].disk);
+        if (rule[i].kind == R_INSERT) { int d = rule[i].disk; if (d < -1) { d = ram[-d - 2]; d = d > '0' && d <= '9' ? d - '1' : d - 1; } disk_swap(d); }
         else {
             rule[i].hold = 6;
             if (rule[i].key >= 0) key_event(rule[i].key, 1);

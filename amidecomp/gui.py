@@ -540,7 +540,8 @@ class Window(QMainWindow):
 
     def analysis_dir(self) -> Path:
         p = self.current_disk()
-        return self.game.folder / "zerlegt" / folder_name(p.stem) if p else self.game.folder
+        base = self.game.folder if self.game.folder.name == "zerlegt" else self.game.folder / "zerlegt"     # schon der Ergebnisordner gewaehlt
+        return base / folder_name(p.stem) if p else self.game.folder
 
     def open_path(self, path: Path) -> None:
         if not path.exists() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
@@ -660,7 +661,17 @@ class Window(QMainWindow):
 
     def analyse(self, cmd: str) -> None:
         sub = {"extract": "dateien", "gfx": "bilder", "sound": "klang", "unpack": "entpackt", "disasm": "asm", "decompile": "c"}[cmd]
-        self.run([amidecomp(cmd, self.current_disk(), "-o", self.analysis_dir() / sub)], f"{self.analysis_buttons[cmd].text()}: {self.current_disk().name}")
+        disk, out = self.current_disk(), self.analysis_dir() / sub
+        more = [x for d in self.disks()[1:] for x in ("--disk", d)] if cmd in ("gfx", "sound") and disk == self.disks()[0] else []
+        out.mkdir(parents=True, exist_ok=True)
+
+        def done() -> None:
+            n = sum(p.is_file() for p in out.rglob("*"))
+            self.status.setText(f"{self.analysis_buttons[cmd].text()} fertig: " + (f"{n} Dateien in {out}" if n else "nichts gefunden"))
+            self._write(f"-> {n} Dateien in {out}\n" if n else "-> Nichts gefunden. Das ist kein Fehler: Die Diskette enthaelt nichts in einem bekannten Format.\n")
+            self.results.setCurrentIndex(self.files.index(str(out)))
+            self.results.expand(self.files.index(str(out)))
+        self.run([amidecomp(cmd, disk, "-o", out, *more)], f"{self.analysis_buttons[cmd].text()}: {disk.name}", done)
 
     def view_planes(self) -> None:
         src = self.preview.path

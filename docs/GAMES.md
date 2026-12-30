@@ -82,7 +82,7 @@ Adressen und Bytes sind hexadezimal. Regeln mit Adressen gelten nur, solange der
 | `input joystick\|mouse\|keys`, `port 1\|2`, `players N` | Vorgaben der Steuerung |
 | `hint VON BIS BYTES TEXT` | Hinweis einblenden |
 | `press VON BIS BYTES maus\|maus2\|feuer\|leer\|return\|escape BILDER` | nach so vielen Bildern von selbst drücken |
-| `insert VON BIS BYTES DISKETTE [BILDER]` | Diskette von selbst einlegen |
+| `insert VON BIS BYTES DISKETTE [BILDER]` | Diskette von selbst einlegen; `@ADRESSE` statt der Nummer liest sie aus dem Speicher |
 | `blankdisk`, `borrow VON BIS BYTES DISKETTE` | leere Diskette anhängen; Diskette nur so lange einlegen, wie das Spiel in diesem Bereich ist |
 | `savedisk NAME` | Spielstanddiskette für Spiele, die über AmigaDOS speichern |
 | `type TEXT` | Frage in der AmigaDOS-Konsole beantworten (je Zeile eine) |

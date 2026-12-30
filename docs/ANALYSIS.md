@@ -34,6 +34,10 @@ anderen Daten. Bei Turrican II spielt der Original-Abspieler des Spiels alle Lie
 wird als WAV aufgenommen (braucht `unicorn`, SDL2 und gcc). Bei allen anderen übersetzten Spielen schreibt
 `--dump-sounds DIR` während des Spielens jeden Klang mit, `--wav DATEI` (mit `--frames`) den ganzen Ton.
 
+Findet `sound` oder `gfx` auf einer startfähigen Diskette nichts Offenes, weil das Spiel gepackt ist, läuft das Spiel ohne Fenster und wird mitgeschnitten:
+Klänge nach `klaenge/`, der ganze Ton nach `mitschnitt.wav`, Grafiken nach `grafiken/`, Bildschirmfotos nach `bildschirm/`. Bekannte Spiele spielen dabei ihre
+Vorführung, andere laufen eine Minute ohne Eingaben. Es kommt nur heraus, was in dieser Zeit vorkommt. Weitere Disketten mit `--disk`, abschalten mit `--no-play`.
+
 ## Entpacker
 
 ```sh

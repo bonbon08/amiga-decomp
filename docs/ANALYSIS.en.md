@@ -34,6 +34,10 @@ other data. For Turrican II the game's own player plays every song and effect of
 (needs `unicorn`, SDL2 and gcc). For any other translated game, `--dump-sounds DIR` saves each sound while you play, and
 `--wav FILE` (with `--frames`) records the full audio.
 
+If `sound` or `gfx` finds nothing readable on a bootable disk because the game is packed, the game runs without a window and is recorded: sounds go to
+`klaenge/`, the full audio to `mitschnitt.wav`, graphics to `grafiken/`, screenshots to `bildschirm/`. Known games play their demo, others run for one minute
+without input. Only what occurs in that time is captured. Add further disks with `--disk`, switch this off with `--no-play`.
+
 ## Unpackers
 
 ```sh

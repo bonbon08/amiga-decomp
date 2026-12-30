@@ -145,3 +145,17 @@ def test_never_overwrites_needed_files(window, disk, monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.No)
     window.pack_auto()
     assert ran == []
+
+
+def test_analysis_names_folder_and_never_nests(window, disk, tmp_path):
+    window.add_disks([disk])
+    window.folder_edit.setText(str(tmp_path / "spiel" / "zerlegt"))         # den Ergebnisordner selbst gewaehlt
+    window._folder_edited(window.folder_edit.text())
+    assert window.analysis_dir() == tmp_path / "spiel" / "zerlegt" / "eine_disk"
+    window.analyse("sound")                                                 # nicht startfaehig: es wird nichts mitgeschnitten
+    wait(window)
+    assert "nichts gefunden" in window.status.text() and "kein Fehler" in window.log.toPlainText()
+    assert (window.analysis_dir() / "klang").is_dir() and window.result_open.isEnabled()
+    window.analyse("extract")
+    wait(window)
+    assert str(window.analysis_dir() / "dateien") in window.status.text()

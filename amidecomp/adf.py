@@ -231,7 +231,8 @@ class Adf:
         if size > len(self.data):
             raise AdfError(f"Unplausible Dateigroesse {size}")
         out = bytearray()
-        seen = {header}
+        seen, bad = {header}, []
+        name = b[433:433 + min(b[432], 30)].decode("latin-1").strip()
         while True:
             for i in range(min(u32(b, 8), 72)):
                 n = u32(b, 308 - 4 * i)
@@ -240,7 +241,7 @@ class Adf:
                     out += d
                 else:
                     if u32(d, 0) != T_DATA or not block_checksum_ok(d):
-                        self._warn(f"Datenblock {n} ist beschaedigt")
+                        bad.append(n)
                     out += d[24:24 + min(u32(d, 12), 488)]
             ext = u32(b, 504)
             if not ext:
@@ -251,6 +252,9 @@ class Adf:
             b = self.block(ext)
             if u32(b, 0) != T_LIST:
                 raise AdfError(f"Block {ext} ist kein Erweiterungsblock")
+        if bad:
+            self._warn(f"Datei {name or '(ohne Namen)'!r}: {len(bad)} Datenbloecke auf der Diskette sind beschaedigt ({', '.join(map(str, bad[:3]))}"
+                       f"{' ...' if len(bad) > 3 else ''}), der Rest wird trotzdem gelesen")
         if len(out) < size:
             self._warn(f"Datei in Block {header}: {len(out)} statt {size} Bytes lesbar")
         return bytes(out[:size])

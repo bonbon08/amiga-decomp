@@ -1,5 +1,4 @@
 2800 start
-5900 end
 300 joy0 16
 308 joy0 0
 450 joy0 16
@@ -89,95 +88,517 @@
 3008 joy0 0
 3150 joy0 16
 3158 joy0 0
-3300 joy0 16
-3308 joy0 0
-3401 mouse -10 -6
-3402 mouse -10 -5
-3403 mouse -10 -5
-3404 mouse -10 -6
-3405 mouse -10 -5
-3406 mouse -10 -5
-3407 mouse -10 -6
-3408 mouse -10 -5
-3409 mouse -10 -5
-3410 mouse -10 -6
-3411 mouse -10 -5
-3412 mouse -10 -5
-3413 mouse -10 -6
-3414 mouse -10 -5
-3415 mouse -10 -5
-3416 mouse -10 -6
-3417 mouse -10 -5
-3418 mouse -10 -5
-3419 mouse -10 -6
-3420 mouse -10 -5
-3421 mouse -10 -5
-3422 mouse -10 -6
-3423 mouse -10 -5
-3424 mouse -10 -5
-3425 mouse -10 -6
-3426 mouse -10 -5
-3427 mouse -10 -5
-3428 mouse -10 -6
-3429 mouse -10 -5
-3430 mouse -10 -5
-3450 joy0 16
-3458 joy0 0
-3600 joy0 16
-3608 joy0 0
-3750 joy0 16
-3758 joy0 0
-3801 mouse 10 -7
-3802 mouse 10 -7
-3803 mouse 10 -6
-3804 mouse 10 -7
-3805 mouse 10 -7
-3806 mouse 10 -6
-3900 joy0 16
-3908 joy0 0
-4050 joy0 16
+3300 mouse -8 -6
+3301 mouse -8 -6
+3302 mouse -8 -6
+3303 mouse -7 -6
+3304 mouse -8 -5
+3305 mouse -8 -6
+3306 mouse -8 -6
+3307 mouse -8 -6
+3308 mouse -8 -6
+3309 mouse -7 -6
+3310 mouse -8 -6
+3311 mouse -8 -6
+3312 mouse -8 -5
+3313 mouse -8 -6
+3314 mouse -8 -6
+3315 mouse -7 -6
+3316 mouse -8 -6
+3317 mouse -8 -6
+3318 mouse -8 -6
+3319 mouse -8 -6
+3320 mouse -8 -6
+3321 mouse -8 -5
+3322 mouse -7 -6
+3323 mouse -8 -6
+3324 mouse -8 -6
+3325 mouse -8 -6
+3326 mouse -8 -6
+3327 mouse -8 -6
+3328 mouse -7 -6
+3329 mouse -8 -5
+3330 mouse -8 -6
+3331 mouse -8 -6
+3332 mouse -8 -6
+3333 mouse -8 -6
+3334 mouse -8 -6
+3335 mouse -7 -6
+3336 mouse -8 -6
+3337 mouse -8 -6
+3338 mouse -8 -5
+3339 mouse -8 -6
+3340 mouse -8 -6
+3341 mouse -7 -6
+3342 mouse -8 -6
+3343 mouse -8 -6
+3344 mouse -8 -6
+3345 mouse -8 -6
+3346 mouse -8 -5
+3347 mouse -7 -6
+3348 mouse -8 -6
+3349 mouse -8 -6
+3350 mouse -8 -6
+3357 mouse 8 1
+3358 mouse 7 1
+3359 mouse 8 1
+3360 mouse 8 1
+3361 mouse 7 1
+3362 mouse 8 2
+3363 mouse 7 1
+3364 mouse 8 1
+3365 mouse 8 1
+3366 mouse 7 1
+3367 mouse 8 1
+3368 mouse 8 1
+3369 mouse 7 1
+3370 mouse 8 1
+3371 mouse 8 1
+3372 mouse 7 1
+3373 mouse 8 2
+3374 mouse 7 1
+3375 mouse 8 1
+3376 mouse 8 1
+3377 mouse 7 1
+3378 mouse 8 1
+3385 joy0 16
+3391 joy0 0
+3470 mouse 7 8
+3471 mouse 6 8
+3472 mouse 7 7
+3473 mouse 6 8
+3474 mouse 7 8
+3475 mouse 7 8
+3476 mouse 6 7
+3477 mouse 7 8
+3478 mouse 7 8
+3479 mouse 6 8
+3480 mouse 7 8
+3481 mouse 7 7
+3482 mouse 6 8
+3483 mouse 7 8
+3484 mouse 6 8
+3485 mouse 7 7
+3486 mouse 7 8
+3487 mouse 6 8
+3488 mouse 7 8
+3489 mouse 6 8
+3490 mouse 7 7
+3491 mouse 7 8
+3492 mouse 6 8
+3493 mouse 7 8
+3494 mouse 7 8
+3495 mouse 6 7
+3496 mouse 7 8
+3497 mouse 7 8
+3498 mouse 6 8
+3499 mouse 7 7
+3500 mouse 6 8
+3501 mouse 7 8
+3508 mouse 8 -1
+3509 mouse 7 -2
+3510 mouse 8 -1
+3511 mouse 8 -2
+3512 mouse 7 -1
+3513 mouse 8 -2
+3514 mouse 8 -1
+3515 mouse 7 -2
+3516 mouse 8 -1
+3523 joy0 16
+3529 joy0 0
+3580 mouse 2 7
+3581 mouse 3 8
+3582 mouse 2 7
+3583 mouse 3 7
+3584 mouse 2 7
+3585 mouse 3 8
+3586 mouse 2 7
+3593 joy0 16
+3599 joy0 0
+3661 mouse -8 -1
+3662 mouse -7 -1
+3663 mouse -8 -1
+3664 mouse -8 -1
+3665 mouse -7 -1
+3666 mouse -8 -2
+3667 mouse -8 -1
+3668 mouse -7 -1
+3669 mouse -8 -1
+3670 mouse -8 -1
+3671 mouse -7 -1
+3672 mouse -8 -1
+3673 mouse -8 -1
+3674 mouse -8 -1
+3675 mouse -7 -1
+3676 mouse -8 -1
+3677 mouse -8 -2
+3678 mouse -7 -1
+3679 mouse -8 -1
+3680 mouse -8 -1
+3681 mouse -7 -1
+3682 mouse -8 -1
+3689 joy0 16
+3695 joy0 0
+3739 mouse 8 -3
+3740 mouse 8 -2
+3741 mouse 8 -3
+3742 mouse 8 -3
+3743 mouse 8 -2
+3744 mouse 8 -3
+3745 mouse 8 -3
+3746 mouse 8 -2
+3747 mouse 8 -3
+3748 mouse 8 -2
+3749 mouse 7 -3
+3750 mouse 8 -3
+3751 mouse 8 -2
+3752 mouse 8 -3
+3753 mouse 8 -3
+3754 mouse 8 -2
+3755 mouse 8 -3
+3756 mouse 8 -3
+3757 mouse 8 -2
+3758 mouse 8 -3
+3765 joy0 16
+3771 joy0 0
+3810 mouse -8 2
+3811 mouse -7 3
+3812 mouse -8 2
+3813 mouse -8 2
+3814 mouse -7 2
+3815 mouse -8 3
+3816 mouse -8 2
+3817 mouse -7 2
+3818 mouse -8 2
+3819 mouse -8 3
+3820 mouse -7 2
+3821 mouse -8 2
+3822 mouse -8 3
+3823 mouse -7 2
+3824 mouse -8 2
+3825 mouse -8 2
+3826 mouse -7 3
+3827 mouse -8 2
+3834 joy0 16
+3840 joy0 0
+3899 mouse 7 0
+3900 mouse 7 0
+3901 mouse 7 1
+3902 mouse 7 0
+3903 mouse 7 0
+3910 joy0 16
+3916 joy0 0
+3979 mouse -7 5
+3980 mouse -8 5
+3981 mouse -7 5
+3982 mouse -8 5
+3983 mouse -7 5
+3990 joy0 16
+3996 joy0 0
+4040 mouse -4 -8
+4041 mouse -4 -7
+4042 mouse -4 -8
+4043 mouse -3 -8
+4044 mouse -4 -7
+4045 mouse -4 -8
+4052 joy0 16
 4058 joy0 0
-4200 joy0 16
-4201 mouse -10 10
-4202 mouse -10 10
-4203 mouse -10 10
-4204 mouse -10 10
-4205 mouse -10 10
-4206 mouse -10 10
-4207 mouse -10 10
-4208 joy0 0
-4208 mouse -10 10
-4350 joy0 16
-4358 joy0 0
-4500 joy0 16
-4508 joy0 0
-4650 joy0 16
-4658 joy0 0
-4800 joy0 16
-4801 mouse -4 -10
-4802 mouse -4 -10
-4803 mouse -4 -10
-4804 mouse -4 -10
-4805 mouse -4 -10
-4806 mouse -4 -10
-4807 mouse -4 -10
-4808 joy0 0
-4808 mouse -4 -10
-4809 mouse -4 -10
-4810 mouse -4 -10
-4950 joy0 16
-4958 joy0 0
-5100 joy0 16
-5108 joy0 0
-5200 joy0 32
-5208 joy0 0
-5250 joy0 16
-5258 joy0 0
-5400 joy0 16
-5408 joy0 0
-5550 joy0 16
-5558 joy0 0
-5700 joy0 16
-5708 joy0 0
-5850 joy0 16
-5858 joy0 0
+4113 mouse 8 0
+4114 mouse 7 -1
+4115 mouse 8 0
+4116 mouse 7 -1
+4117 mouse 8 0
+4118 mouse 7 -1
+4119 mouse 8 0
+4120 mouse 7 -1
+4121 mouse 8 0
+4128 joy0 16
+4134 joy0 0
+4187 mouse -8 -4
+4188 mouse -8 -3
+4189 mouse -7 -3
+4190 mouse -8 -4
+4197 joy0 16
+4203 joy0 0
+4240 mouse 8 5
+4241 mouse 8 4
+4242 mouse 8 5
+4243 mouse 7 5
+4244 mouse 8 4
+4245 mouse 8 5
+4246 mouse 8 5
+4247 mouse 8 4
+4248 mouse 8 5
+4249 mouse 8 5
+4250 mouse 8 4
+4251 mouse 7 5
+4252 mouse 8 5
+4253 mouse 8 4
+4254 mouse 8 5
+4261 joy0 16
+4267 joy0 0
+4324 mouse -8 -4
+4325 mouse -8 -4
+4326 mouse -8 -4
+4327 mouse -8 -4
+4328 mouse -7 -4
+4329 mouse -8 -4
+4330 mouse -8 -4
+4331 mouse -8 -4
+4332 mouse -8 -3
+4333 mouse -8 -4
+4334 mouse -8 -4
+4335 mouse -7 -4
+4336 mouse -8 -4
+4337 mouse -8 -4
+4338 mouse -8 -4
+4339 mouse -8 -4
+4346 joy0 16
+4352 joy0 0
+4381 mouse -8 2
+4382 mouse -8 3
+4383 mouse -7 3
+4384 mouse -8 2
+4391 joy0 16
+4397 joy0 0
+4439 mouse 7 -1
+4440 mouse 7 -1
+4441 mouse 6 0
+4442 mouse 7 -1
+4443 mouse 7 -1
+4444 mouse 7 -1
+4451 joy0 16
+4457 joy0 0
+4504 mouse 8 1
+4505 mouse 7 1
+4506 mouse 8 0
+4507 mouse 7 1
+4508 mouse 8 1
+4515 joy0 16
+4521 joy0 0
+4584 mouse 8 5
+4585 mouse 8 4
+4586 mouse 7 5
+4587 mouse 8 4
+4588 mouse 8 5
+4589 mouse 7 5
+4590 mouse 8 4
+4591 mouse 8 5
+4592 mouse 8 4
+4593 mouse 8 5
+4594 mouse 7 4
+4595 mouse 8 5
+4602 joy0 16
+4608 joy0 0
+4650 mouse -8 0
+4651 mouse -8 1
+4652 mouse -8 1
+4653 mouse -8 0
+4654 mouse -8 0
+4655 mouse -8 1
+4656 mouse -8 1
+4657 mouse -8 0
+4658 mouse -7 0
+4659 mouse -8 1
+4660 mouse -8 1
+4661 mouse -8 0
+4662 mouse -8 0
+4663 mouse -8 1
+4664 mouse -8 1
+4665 mouse -8 0
+4672 joy0 16
+4678 joy0 0
+4719 mouse 7 -7
+4720 mouse 8 -7
+4721 mouse 7 -7
+4722 mouse 8 -8
+4723 mouse 7 -7
+4724 mouse 8 -7
+4725 mouse 7 -7
+4732 joy0 16
+4738 joy0 0
+4768 mouse -3 8
+4769 mouse -3 7
+4776 joy0 16
+4782 joy0 0
+4821 mouse -8 -3
+4822 mouse -8 -3
+4823 mouse -8 -3
+4824 mouse -7 -2
+4825 mouse -8 -3
+4826 mouse -8 -3
+4827 mouse -8 -3
+4834 joy0 16
+4840 joy0 0
+4873 mouse 8 1
+4874 mouse 8 1
+4875 mouse 8 0
+4876 mouse 7 1
+4877 mouse 8 1
+4878 mouse 8 1
+4885 joy0 16
+4891 joy0 0
+4958 mouse 7 -4
+4959 mouse 8 -4
+4960 mouse 7 -5
+4961 mouse 7 -4
+4962 mouse 8 -4
+4963 mouse 7 -4
+4964 mouse 7 -5
+4965 mouse 8 -4
+4966 mouse 7 -4
+4973 joy0 16
+4979 joy0 0
+5046 mouse 2 8
+5047 mouse 2 7
+5048 mouse 2 7
+5049 mouse 2 8
+5050 mouse 2 8
+5051 mouse 2 7
+5052 mouse 1 7
+5053 mouse 2 8
+5054 mouse 2 8
+5055 mouse 2 7
+5056 mouse 2 7
+5057 mouse 2 8
+5064 joy0 16
+5070 joy0 0
+5120 mouse -8 -3
+5121 mouse -8 -2
+5122 mouse -8 -3
+5123 mouse -7 -2
+5124 mouse -8 -3
+5125 mouse -8 -2
+5126 mouse -8 -3
+5127 mouse -8 -2
+5128 mouse -8 -3
+5129 mouse -7 -3
+5130 mouse -8 -2
+5131 mouse -8 -3
+5132 mouse -8 -2
+5133 mouse -8 -3
+5134 mouse -8 -2
+5135 mouse -8 -3
+5136 mouse -7 -2
+5137 mouse -8 -3
+5138 mouse -8 -2
+5139 mouse -8 -3
+5146 joy0 16
+5152 joy0 0
+5203 mouse 8 3
+5204 mouse 8 3
+5205 mouse 7 2
+5206 mouse 8 3
+5207 mouse 8 3
+5208 mouse 7 2
+5209 mouse 8 3
+5210 mouse 8 3
+5217 joy0 16
+5223 joy0 0
+5272 mouse -8 0
+5273 mouse -8 0
+5274 mouse -7 0
+5275 mouse -8 0
+5282 joy0 16
+5288 joy0 0
+5347 mouse 8 -2
+5348 mouse 8 -3
+5349 mouse 7 -2
+5350 mouse 8 -2
+5351 mouse 8 -2
+5352 mouse 8 -3
+5353 mouse 8 -2
+5354 mouse 8 -2
+5355 mouse 7 -3
+5356 mouse 8 -2
+5357 mouse 8 -2
+5358 mouse 8 -3
+5359 mouse 8 -2
+5360 mouse 8 -2
+5361 mouse 7 -2
+5362 mouse 8 -3
+5363 mouse 8 -2
+5370 joy0 16
+5376 joy0 0
+5408 mouse -8 -1
+5409 mouse -7 -2
+5410 mouse -8 -1
+5411 mouse -8 -1
+5412 mouse -7 -2
+5413 mouse -8 -1
+5414 mouse -8 -1
+5415 mouse -7 -2
+5416 mouse -8 -1
+5417 mouse -8 -1
+5418 mouse -7 -2
+5419 mouse -8 -1
+5420 mouse -8 -1
+5421 mouse -7 -2
+5422 mouse -8 -1
+5429 joy0 16
+5435 joy0 0
+5486 mouse 8 0
+5487 mouse 7 0
+5488 mouse 8 0
+5489 mouse 7 0
+5490 mouse 8 0
+5497 joy0 16
+5503 joy0 0
+5567 mouse 1 7
+5568 mouse 0 8
+5569 mouse 1 7
+5570 mouse 1 7
+5571 mouse 0 8
+5572 mouse 1 7
+5579 joy0 16
+5585 joy0 0
+5638 mouse 7 -8
+5639 mouse 7 -7
+5640 mouse 6 -7
+5641 mouse 7 -8
+5642 mouse 7 -8
+5643 mouse 7 -7
+5650 joy0 16
+5656 joy0 0
+5713 mouse -8 5
+5714 mouse -7 5
+5715 mouse -8 5
+5716 mouse -7 5
+5717 mouse -8 5
+5718 mouse -8 5
+5719 mouse -7 5
+5720 mouse -8 5
+5721 mouse -7 4
+5722 mouse -8 5
+5723 mouse -8 5
+5724 mouse -7 5
+5725 mouse -8 5
+5726 mouse -8 5
+5727 mouse -7 5
+5728 mouse -8 5
+5729 mouse -7 5
+5730 mouse -8 5
+5737 joy0 16
+5743 joy0 0
+5783 mouse 8 -3
+5784 mouse 8 -4
+5785 mouse 7 -3
+5786 mouse 8 -4
+5787 mouse 8 -3
+5788 mouse 8 -4
+5789 mouse 8 -3
+5790 mouse 7 -3
+5791 mouse 8 -4
+5792 mouse 8 -3
+5793 mouse 8 -4
+5794 mouse 7 -3
+5795 mouse 8 -3
+5796 mouse 8 -4
+5797 mouse 8 -3
+5798 mouse 8 -4
+5799 mouse 7 -3
+5800 mouse 8 -4
+5801 mouse 8 -3
+5808 joy0 16
+5814 joy0 0
+5900 end

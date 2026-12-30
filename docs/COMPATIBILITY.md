@@ -2,7 +2,7 @@
 
 **Deutsch** | [English](COMPATIBILITY.en.md) · [Zurück zur README](../README.md)
 
-Stand: 29. Dezember 2026. Geprüft wurde ohne Fenster mit Eingabeskripten und anhand der Bilder, nicht durchgespielt. „Geprüft“ heißt: Der übersetzte
+Stand: 30. Dezember 2026. Geprüft wurde ohne Fenster mit Eingabeskripten und anhand der Bilder, nicht durchgespielt. „Geprüft“ heißt: Der übersetzte
 Code wurde stichprobenweise Block für Block gegen den Interpreter gerechnet, ohne eine Abweichung. Das gilt für die Rechenergebnisse;
 Blenden und Ladezeiten können sich gegenüber dem Interpreter um einige Bilder verschieben.
 
@@ -21,14 +21,37 @@ Blenden und Ladezeiten können sich gegenüber dem Interpreter um einige Bilder 
 | Dune II | 5 ADF | läuft bis aufs Schlachtfeld; Speichern und Laden geprüft | ja, geprüft |
 | Formula 1 Grand Prix (Tynesoft) | ADF | läuft bis ins Rennen | ja, geprüft |
 | Bubble Bobble | ADF | läuft, auch zu zweit. Vorspann geht von selbst weiter. F1 ist Pause | ja, geprüft |
+| Speedball | ADF | läuft bis ins Spiel, auch zu zweit wählbar | ja, geprüft |
+| Speedball 2 | ADF | läuft bis ins Spiel | ja, geprüft |
+| The Chaos Engine 2 | 3 ADF | läuft bis in den Level | ja, geprüft |
+| Flashback | 4 ADF | läuft bis in den ersten Level; Disketten wechseln von selbst | ja, geprüft |
+| Syndicate | 4 ADF | läuft bis in den Einsatz | ja, geprüft |
+| Pirates! | 2 ADF | läuft durch die Vorgeschichte bis zur Laufbahn; Seefahrt und Kämpfe nicht geprüft | ja, geprüft |
+| Eye of the Beholder | 3 ADF | läuft bis in den Kerker | ja, geprüft |
+| North & South | ADF | läuft bis auf die Karte und in den Feldzug | ja, geprüft |
+| Rainbow Islands | ADF | läuft bis in den Level | ja, geprüft |
+| Crazy Cars III | 2 ADF | läuft bis ins Rennen | ja, geprüft |
+| Pinball Magic | ADF | läuft bis an den Tisch | ja, geprüft |
+| Populous | ADF | läuft, Land heben und Siedlungen geprüft. Bei der geprüften Diskette startet jeder Menüpunkt dieselbe Partie: Die Weitergabe der Wahl ist auf der Diskette selbst abgeschaltet | ja, geprüft |
+| Populous II | 2 ADF | läuft bis ins Spiel | ja, geprüft |
+| Apidya | 2 ADF | läuft bis in den Level | ja, geprüft |
+| Hanse | ADF | läuft bis ins Spiel | ja, geprüft |
+| Railroad Tycoon | 2 ADF | läuft bis ins Spiel; fragt nach einer Lokomotive aus dem Handbuch | ja, geprüft |
+| SimCity | ADF | läuft bis in die Stadt, dann die Frage nach der Codeliste im Handbuch; weiter nicht geprüft | ja, geprüft |
+| Worms | 3 ADF | Vorspann, danach die Frage nach der Codetabelle; weiter nicht geprüft | ja, geprüft |
+| Another World | 2 ADF | Vorspann, danach die Frage nach der Codescheibe; weiter nicht geprüft | ja, geprüft |
 
 ## Wie viel übersetzt ist
 
-Gemessen mit Zufallsspielern, deren Eingaben beim Lernen nie vorkamen, vier bis zehn Läufe je Spiel, bei Turrican in der ausgelieferten Einstellung mit Breitbild. Gezählt sind die Befehle, die noch der Interpreter ausführt:
+Gemessen mit Zufallsspielern, deren Eingaben beim Lernen nie vorkamen, drei bis zehn Läufe je Spiel, bei Turrican in der ausgelieferten Einstellung mit Breitbild. Gezählt sind die Befehle, die noch der Interpreter ausführt:
 
 | Spiel | Interpretierte Befehle je Lauf |
 |---|---|
 | Bubble Bobble, Dune, Formula 1, Lemmings, Lotus 1, Lotus 2, Pinball Fantasies | 0 |
+| Another World, Apidya, Chaos Engine 2, Crazy Cars III, Flashback, Hanse, North & South, Pinball Magic, Pirates!, Populous, Populous II, Rainbow Islands, SimCity, Speedball 2, Syndicate, Worms | 0 |
+| Speedball | höchstens 17 |
+| Eye of the Beholder | höchstens 202 |
+| Railroad Tycoon | höchstens 1.070 |
 | Dune II | höchstens 27 |
 | Turrican II (ADF und Original) | höchstens 216 |
 | Lotus 3 | höchstens 11 |

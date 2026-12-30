@@ -13,6 +13,8 @@ Takes Amiga disks apart and translates games that bring their own loader into na
 > This project contains **no games, disks or ROMs**. You need disks of your own. It is an unofficial fan project and not affiliated with the
 > rights holders.
 
+![The amidecomp window](docs/img/gui.png)
+
 ## Installation
 
 Linux with Python 3.11 or newer. Translating games also needs `gcc` and SDL 2; single-file programs need `cmake` as well.

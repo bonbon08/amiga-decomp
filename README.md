@@ -13,6 +13,8 @@ Zerlegt Amiga-Disketten und übersetzt Spiele mit eigenem Lader in native Linux-
 > Dieses Projekt enthält **keine Spiele, Disketten oder ROMs**. Du brauchst eigene Disketten. Es ist ein inoffizielles Fanprojekt ohne Verbindung zu
 > den Rechteinhabern.
 
+![Fenster von amidecomp](docs/img/gui.png)
+
 ## Installation
 
 Linux mit Python ab 3.11. Zum Übersetzen von Spielen zusätzlich `gcc` und SDL 2, für Programme aus einer einzigen Datei auch `cmake`.

@@ -41,5 +41,5 @@ Die ZIP-Datei liegt auf der Switch unter `/switch/amidecomp/`, auf dem RG350M im
 ## Grenzen
 
 - Weiterlernen geht nur auf dem Pi, wenn dort `python3` und `gcc` installiert sind. Auf RG350M und Switch bleibt der Rest beim Interpreter.
-- Geprüft sind Pi und RG350M mit QEMU und den Bibliotheken des Geräts: gleiche Bilder, gleiche Speicherstände wie am PC. Beim RG350M gegen OpenDingux 2022-09-22 und die Firmware mit altem Kern von 2020-12-27.
+- Geprüft sind Pi und RG350M mit QEMU und den Bibliotheken des Geräts: gleiche Bilder, gleiche Speicherstände wie am PC. Pi: Bubble Bobble, Dune II, Lemmings, Worms. RG350M: Bubble Bobble, Flashback, Lotus 2, Populous, Turrican 2 AGA. Das Tempo sagt QEMU nicht voraus. Beim RG350M gegen OpenDingux 2022-09-22 und die Firmware mit altem Kern von 2020-12-27.
 - Auf echten Geräten ist noch nichts ausprobiert, die Switch-Fassung lief bisher überhaupt nicht: gebaut, aber nicht gestartet. Rückmeldungen sind willkommen.

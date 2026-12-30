@@ -41,5 +41,5 @@ The ZIP file is in `/switch/amidecomp/` on the Switch and in the home folder (`H
 ## Limits
 
 - Keep learning only works on the Pi, if `python3` and `gcc` are installed there. On the RG350M and Switch the rest stays with the interpreter.
-- Pi and RG350M were checked with QEMU and the libraries of the device: same pictures and same save states as on the PC. For the RG350M against OpenDingux 2022-09-22 and the old-kernel firmware of 2020-12-27.
+- Pi and RG350M were checked with QEMU and the libraries of the device: same pictures and same save states as on the PC. Pi: Bubble Bobble, Dune II, Lemmings, Worms. RG350M: Bubble Bobble, Flashback, Lotus 2, Populous, Turrican 2 AGA. QEMU says nothing about the speed. For the RG350M against OpenDingux 2022-09-22 and the old-kernel firmware of 2020-12-27.
 - Nothing has been tried on real devices yet, and the Switch version has never run at all: it was built, not started. Feedback is welcome.

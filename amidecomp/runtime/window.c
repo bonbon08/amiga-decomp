@@ -10,12 +10,16 @@
 #include "script.h"
 #include "learn.h"
 #include "recomp.h"
+#include "platform.h"
 
 static SDL_AudioDeviceID dev;
 static i16 mix[8192][2];
 
 static void audio_open(void) {
     SDL_AudioSpec want = {.freq = AUDIO_RATE, .format = AUDIO_S16SYS, .channels = 2, .samples = 512};
+#ifdef HANDHELD
+    want.callback = old_callback();
+#endif
     if (dev) SDL_CloseAudioDevice(dev);
     dev = SDL_OpenAudioDevice(*set.audio ? set.audio : 0, 0, &want, 0, 0);
     if (!dev && *set.audio) {                 /* gespeichertes Geraet nicht da: Standardgeraet nehmen */
@@ -91,6 +95,7 @@ static int state_action(int save, int slot) {
 extern const char *demo_state, *demo_input;
 extern int start_menu;
 static int demo_on;
+extern int no_picture;
 static void demo_begin(void) {
     disks_order(0);
     disks_fresh(1);
@@ -149,7 +154,9 @@ static int learn_screen(SDL_Renderer *r) {
     return 1;
 }
 int window_main(const char *disk, int scale) {
+#ifdef SDL_HINT_APP_NAME
     SDL_SetHint(SDL_HINT_APP_NAME, "amidecomp");
+#endif
     if (SDL_Init(SDL_INIT_VIDEO)) { SDL_Log("%s", SDL_GetError()); return 1; }
     if (SDL_InitSubSystem(SDL_INIT_AUDIO)) fprintf(stderr, "Ton: %s\n", SDL_GetError());
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)) fprintf(stderr, "Controller: %s\n", SDL_GetError());
@@ -161,11 +168,14 @@ int window_main(const char *disk, int scale) {
     }
     const char *name = strrchr(disk, '/');
     char title[300];
-    snprintf(title, sizeof title, "%s - F12: Einstellungen", *game.name ? game.name : name ? name + 1 : disk);
+    snprintf(title, sizeof title, "%s - " MENU_KEY ": Einstellungen", *game.name ? game.name : name ? name + 1 : disk);
     SDL_Window *w = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, (rm_wide ? 1152 : FB_W) * scale, (rm_wide ? 648 : FB_H * 2) * scale, SDL_WINDOW_RESIZABLE);
     SDL_Renderer *r = w ? SDL_CreateRenderer(w, -1, 0) : 0;
     if (!r) { SDL_Log("%s", SDL_GetError()); return 1; }
     ui_init(r);
+#ifdef HANDHELD
+    set.fullscreen = 1;
+#endif
     if (set.fullscreen) apply_window(w);
     if (keep_learning && set.learn) {
         if (!learn_screen(r)) { SDL_Quit(); return 0; }
@@ -176,7 +186,7 @@ int window_main(const char *disk, int scale) {
     SDL_Texture *t = 0;
     int tw = 0, th = 0, t_scale = -1, shown = 0, mouse_seen = 0;
     u64 start = SDL_GetTicks64(), n = 0;
-    int was = net_state, late = 0, reload = 0;
+    int was = net_state, late = 0, reload = 0, dropped = 0;        /* dropped: nicht gezeichnete Bilder in Folge */
     unsaved = 1;
     if (start_menu && set.start) { menu_start(); demo_begin(); }
     for (int run = 1; run;) {
@@ -218,7 +228,7 @@ int window_main(const char *disk, int scale) {
             if (e.type == SDL_QUIT) run = 0;
             else if (e.type == SDL_DROPFILE) {
                 if (starting && net_state == NET_OFF) { todo = menu_drop(e.drop.file); DO(todo); }
-                else { snprintf(toast, sizeof toast, "Spielstände und Mods nimmt das Startmenü an: F12, „Zum Startmenü“"); toast_left = 250; }
+                else { snprintf(toast, sizeof toast, "Spielstände und Mods nimmt das Startmenü an: " MENU_KEY ", „Zum Startmenü“"); toast_left = 250; }
                 SDL_free(e.drop.file);
             }
             else if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_F11) { set.fullscreen ^= 1; apply_window(w); settings_save(); }
@@ -239,7 +249,7 @@ int window_main(const char *disk, int scale) {
             menu_open = starting = shown = 0;
             input_release();
             if (dev) SDL_ClearQueuedAudio(dev);
-            snprintf(toast, sizeof toast, "Netzwerkspiel: du bist Spieler %d von %d · F12: Menü", net_seat + 1, net_players());
+            snprintf(toast, sizeof toast, "Netzwerkspiel: du bist Spieler %d von %d · " MENU_KEY ": Menü", net_seat + 1, net_players());
             toast_left = 250;
         }
         const char *news = net_message();
@@ -269,6 +279,7 @@ int window_main(const char *disk, int scale) {
         if (moved || !t) {
             if (save_failed) { save_failed = 0; snprintf(toast, sizeof toast, "Speichern auf Diskette ging nicht: Ordner nicht beschreibbar"); toast_left = 200; }
             audio_frame(menu_open && !starting && net_state != NET_PLAYING);
+            if (!no_picture) {
             int nw = rm_scale ? rm_w : FB_W, nh = rm_scale ? rm_h : FB_H;
             int fresh = !t || nw != tw || nh != th;
             if (fresh) {
@@ -287,6 +298,8 @@ int window_main(const char *disk, int scale) {
             t_scale = rm_scale;
             shown++;
         }
+        }
+        if (!no_picture) {
         SDL_FRect dst = picture(r, tw, rm_scale ? th : th * 2);
         SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
         SDL_RenderClear(r);
@@ -297,10 +310,20 @@ int window_main(const char *disk, int scale) {
         else if (profile_hint()) ui_banner(r, profile_hint());
         else if (amiga_dark() && shown > 150) ui_banner(r, "Lädt ...");
         else if (shown < 500 && *game.info) ui_banner(r, game.info);
-        else if (shown < 400) ui_banner(r, "Pfeile: bewegen · Strg oder Enter: Feuer · Leertaste · F5/F9: Stand sichern/laden · F11: Vollbild · F12: Einstellungen");
+        else if (shown < 400) ui_banner(r,
+#if defined(HANDHELD) || defined(__SWITCH__)
+            "Kreuz: bewegen · A: Feuer · " MENU_KEY ": Menü, dort auch Amiga-Tasten und Speichern"
+#else
+            "Pfeile: bewegen · Strg oder Enter: Feuer · Leertaste · F5/F9: Stand sichern/laden · F11: Vollbild · F12: Einstellungen"
+#endif
+            );
         SDL_RenderPresent(r);
+        }
         i64 wait = (i64)(start + ++n * 20) - (i64)SDL_GetTicks64();
         if (wait > 0) SDL_Delay(wait); else if (wait < -200) start = SDL_GetTicks64(), n = 0;
+        /* Rechner zu langsam: Bilder auslassen statt das Spiel zu bremsen, hoechstens drei hintereinander */
+        no_picture = wait < -20 && dropped < 3 && t && !menu_open && net_state == NET_OFF;
+        dropped = no_picture ? dropped + 1 : 0;
     }
     keep_state();
     net_leave();
@@ -308,7 +331,7 @@ int window_main(const char *disk, int scale) {
     SDL_Quit();
     if (reload) {                             /* Mods wirken von Anfang an: Programm noch einmal beginnen */
         if (keep_learning) learn_save();
-        execv("/proc/self/exe", self_args);
+        platform_again(self_args);
         perror("Neuladen");
     }
     return 0;

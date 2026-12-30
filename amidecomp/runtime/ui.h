@@ -7,7 +7,7 @@
 #define FONT_H 28
 
 /* Aktionen, die sich auf Tasten und Controllerknoepfe legen lassen */
-enum { A_UP, A_DOWN, A_LEFT, A_RIGHT, A_FIRE, A_FIRE2, A_SPACE, A_ESC, A_RETURN, A_MOUSE, A_AUTO, A_SAVE, A_LOAD, A_MENU, A_KBD, A_N };
+enum { A_UP, A_DOWN, A_LEFT, A_RIGHT, A_FIRE, A_FIRE2, A_SPACE, A_ESC, A_RETURN, A_MOUSE, A_AUTO, A_SAVE, A_LOAD, A_MENU, A_KBD, A_LSHIFT, A_RSHIFT, A_N };
 #define A_STICK 6                             /* so viele Aktionen gehoeren zum Joystick (bis A_FIRE2) */
 extern const char *action_name[A_N];
 
@@ -58,6 +58,7 @@ int pad_nav(void);                            /* Menuebedienung: Bits wie joy, 1
 extern const int fire_rates[4];               /* Schuesse je Sekunde je Menuestufe */
 int input_poll(void);                         /* setzt joy/Amiga-Tasten; liefert DO_MENU, DO_SAVE, DO_LOAD oder DO_NOTHING */
 void input_key(const SDL_KeyboardEvent *k);
+void input_tap(int code);                     /* Amiga-Taste kurz druecken, fuer Geraete ohne Tastatur */
 void input_release(void);                     /* alles loslassen, Gehaltenes bis zum Loslassen ignorieren */
 
 /* Menue */
@@ -77,4 +78,31 @@ int menu_event(const SDL_Event *e);           /* liefert DO_... */
 int menu_tick(void);
 int menu_drop(const char *path);              /* nur im Startmenue */
 void menu_draw(SDL_Renderer *r);
+#if !SDL_VERSION_ATLEAST(2, 0, 18)
+#define SDL_GetTicks64 SDL_GetTicks
+#endif
+#ifdef HANDHELD                               /* oldsdl.c */
+SDL_AudioCallback old_callback(void);
+int old_QueueAudio(SDL_AudioDeviceID dev, const void *data, u32 n);
+u32 old_GetQueuedAudioSize(SDL_AudioDeviceID dev);
+void old_ClearQueuedAudio(SDL_AudioDeviceID dev);
+u32 old_GetGlobalMouseState(int *x, int *y);
+SDL_JoystickID old_JoystickGetDeviceInstanceID(int i);
+int old_RenderCopyF(SDL_Renderer *r, SDL_Texture *t, const SDL_Rect *from, const SDL_FRect *to);
+int old_RenderFillRectF(SDL_Renderer *r, const SDL_FRect *f);
+#ifndef NO_OLDSDL
+#define SDL_QueueAudio old_QueueAudio
+#define SDL_GetQueuedAudioSize old_GetQueuedAudioSize
+#define SDL_ClearQueuedAudio old_ClearQueuedAudio
+#define SDL_GetGlobalMouseState old_GetGlobalMouseState
+#define SDL_JoystickGetDeviceInstanceID old_JoystickGetDeviceInstanceID
+#define SDL_RenderCopyF old_RenderCopyF
+#define SDL_RenderFillRectF old_RenderFillRectF
+#endif
+#define MENU_KEY "Start"
+#elif defined(__SWITCH__)
+#define MENU_KEY "+"
+#else
+#define MENU_KEY "F12"
+#endif
 #endif

@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from . import decompile, disasm, emu, flux, gfx, hunk, pack, port, record, sound, turrican2, unpack, viewer
-from . import mod
+from . import mod, targets
 from .adf import FS_NAMES, Adf, AdfError, safe_relpath
 
 
@@ -291,14 +291,14 @@ def cmd_flux(a) -> int:
 
 
 def cmd_aga(a) -> int:
-    exe = port.aga([Path(d) for d in a.adf], Path(a.out), learned=Path(a.learned) if a.learned else None)
+    exe = port.aga([Path(d) for d in a.adf], Path(a.out), learned=Path(a.learned) if a.learned else None, target=a.target)
     print(f"Fertig: {exe} ({exe.stat().st_size / 1e6:.1f} MB)")
     return 0
 
 
 def cmd_bundle(a) -> int:
     path = lambda p: Path(p) if p else None
-    exe = port.bundle([Path(d) for d in a.adf], Path(a.learned), Path(a.out), path(a.profile), path(a.pack), shlex.split(a.options))
+    exe = port.bundle([Path(d) for d in a.adf], Path(a.learned), Path(a.out), path(a.profile), path(a.pack), shlex.split(a.options), target=a.target)
     print(f"Fertig: {exe} ({exe.stat().st_size / 1e6:.1f} MB)")
     return 0
 
@@ -429,6 +429,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("adf", nargs="+", help="Disketten in der Reihenfolge DF0 bis DF3")
     s.add_argument("-o", "--out", required=True, help="Name der fertigen Programmdatei")
     s.add_argument("--learned", help="Ordner mit learn/ aus Messlaeufen (--learn DATEI.txt); ohne laeuft alles im Interpreter")
+    s.add_argument("--target", choices=sorted(targets.TARGETS), help="fuer ein anderes Geraet: pi (Raspberry Pi, 32 Bit), rg350 (RG350M, OpenDingux), switch (Homebrew)")
     s.set_defaults(func=cmd_aga)
 
     s = sub.add_parser("bundle", help="Uebersetztes Spiel als eine einzige Programmdatei bauen (Diskette, Profil, SDL inklusive)")
@@ -438,6 +439,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--profile", help="Profildatei fuer Breitbild und Hinweise")
     s.add_argument("--pack", help="Grafikpaket (pack.bin)")
     s.add_argument("--options", default="", help="Startoptionen, z. B. --options='--wide --hd 4 --smooth'")
+    s.add_argument("--target", choices=sorted(targets.TARGETS), help="fuer ein anderes Geraet: pi (Raspberry Pi, 32 Bit), rg350 (RG350M, OpenDingux), switch (Homebrew)")
     s.set_defaults(func=cmd_bundle)
 
     s = sub.add_parser("pack", help="Grafikpaket fuer uebersetzte Spiele anlegen und bauen")
@@ -465,7 +467,7 @@ def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
     try:
         return a.func(a)
-    except (AdfError, gfx.GfxError, hunk.HunkError, decompile.GhidraError, emu.EmuError, port.PortError, pack.PackError, sound.SoundError, flux.FluxError, OSError) as e:
+    except (AdfError, gfx.GfxError, hunk.HunkError, decompile.GhidraError, emu.EmuError, port.PortError, targets.TargetError, pack.PackError, sound.SoundError, flux.FluxError, OSError) as e:
         print(f"Fehler: {e}", file=sys.stderr)
         return 1
     except BrokenPipeError:

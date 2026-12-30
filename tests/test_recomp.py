@@ -384,7 +384,7 @@ int main(int n, char **v) {
     return 0;
 }''')
     flags = subprocess.run(["sdl2-config", "--cflags", "--libs"], capture_output=True, text=True, check=True).stdout.split()
-    subprocess.run(["gcc", "-w", f"-I{RT}", "-include", "stdio.h", "-include", "string.h", str(prog), str(RT / "input.c"), "-o", str(tmp_path / "t"), *flags], check=True)
+    subprocess.run(["gcc", "-w", f"-I{RT}", "-include", "stdio.h", "-include", "string.h", str(prog), str(RT / "input.c"), str(RT / "platform.c"), "-o", str(tmp_path / "t"), *flags], check=True)
     env = {**os.environ, "XDG_CONFIG_HOME": str(tmp_path / "cfg")}
     for args in ([], ["2"]):
         subprocess.run([str(tmp_path / "t"), *args], check=True, env=env)

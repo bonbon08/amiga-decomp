@@ -7,10 +7,11 @@
 #include "state.h"
 #include "profile.h"
 #include "net.h"
+#include "platform.h"
 
 const char *action_name[A_N] = {"Hoch / Springen", "Runter", "Links", "Rechts", "Feuer", "Zweiter Knopf", "Amiga: Leertaste", "Amiga: Escape",
-                                "Amiga: Return", "Linke Maustaste", "Dauerfeuer (halten)", "Stand speichern", "Stand laden", "Dieses Menü", "Eingabe umschalten"};
-static const char *action_id[A_N] = {"hoch", "runter", "links", "rechts", "feuer", "feuer2", "leer", "escape", "return", "maus", "dauerfeuer", "sichern", "laden", "menue", "umschalten"};
+                                "Amiga: Return", "Linke Maustaste", "Dauerfeuer (halten)", "Stand speichern", "Stand laden", "Dieses Menü", "Eingabe umschalten", "Umschalt links", "Umschalt rechts"};
+static const char *action_id[A_N] = {"hoch", "runter", "links", "rechts", "feuer", "feuer2", "leer", "escape", "return", "maus", "dauerfeuer", "sichern", "laden", "menue", "umschalten", "shiftlinks", "shiftrechts"};
 Settings set;
 Pad pads[PADS];
 int n_pads;
@@ -22,17 +23,30 @@ static u64 latched;                          /* Aktionen, die seit dem letzten B
 
 /* -- Belegungen -------------------------------------------------------- */
 void keys_default(void) {
+#ifdef HANDHELD                                 /* RG350M: Knoepfe melden sich als Tasten. A Strg, B Alt, X Leer, Y Umschalt, L1 Tab, R1 Rueck, L2/R2 Bild auf/ab */
+    static const int d[A_N][2] = {{SDL_SCANCODE_UP}, {SDL_SCANCODE_DOWN}, {SDL_SCANCODE_LEFT}, {SDL_SCANCODE_RIGHT},
+        {SDL_SCANCODE_LCTRL}, {SDL_SCANCODE_LALT}, {SDL_SCANCODE_SPACE}, {SDL_SCANCODE_ESCAPE}, {0}, {0}, {SDL_SCANCODE_LSHIFT}, {SDL_SCANCODE_PAGEUP}, {SDL_SCANCODE_PAGEDOWN}, {SDL_SCANCODE_RETURN, SDL_SCANCODE_HOME}, {0},
+        {SDL_SCANCODE_TAB}, {SDL_SCANCODE_BACKSPACE}};
+#else
     static const int d[A_N][2] = {{SDL_SCANCODE_UP}, {SDL_SCANCODE_DOWN}, {SDL_SCANCODE_LEFT}, {SDL_SCANCODE_RIGHT},
         {SDL_SCANCODE_LCTRL, SDL_SCANCODE_RETURN}, {SDL_SCANCODE_LALT}, {SDL_SCANCODE_SPACE}, {SDL_SCANCODE_ESCAPE}, {SDL_SCANCODE_KP_ENTER}, {0}, {SDL_SCANCODE_LSHIFT}, {SDL_SCANCODE_F5}, {SDL_SCANCODE_F9}, {0}, {SDL_SCANCODE_SCROLLLOCK}};
+#endif
     for (int a = 0; a < A_N; a++) for (int s = 0; s < 2; s++) set.key[a][s] = (Bind){d[a][s] ? B_KEY : B_NONE, d[a][s]};
 }
 void keys2_default(void) {
+#ifdef HANDHELD
+    memset(set.key2, 0, sizeof set.key2);
+    return;
+#endif
     static const int d[A_STICK] = {SDL_SCANCODE_W, SDL_SCANCODE_S, SDL_SCANCODE_A, SDL_SCANCODE_D, SDL_SCANCODE_TAB, SDL_SCANCODE_Q};
     for (int a = 0; a < A_STICK; a++) set.key2[a] = (Bind){B_KEY, d[a]};
 }
 void pad_default(PadMap *m) {
     memset(m->b, 0, sizeof m->b);
 #define P(a, s, k, i) m->b[a][s] = (Bind){k, i}
+#ifdef HANDHELD                                 /* nur der Analogknueppel, alle Knoepfe sind Tasten */
+    if (m->raw) { for (int i = 0; i < 4; i++) P(i, 0, B_AXIS, 3 - i); return; }
+#endif
     for (int i = 0; i < 4; i++) {
         static const int axis[4] = {3, 2, 1, 0};           /* hoch runter links rechts */
         P(i, 0, m->raw ? B_HAT : B_BUTTON, m->raw ? i : SDL_CONTROLLER_BUTTON_DPAD_UP + i);
@@ -43,6 +57,7 @@ void pad_default(PadMap *m) {
     P(A_SPACE, 0, B_BUTTON, SDL_CONTROLLER_BUTTON_B); P(A_FIRE2, 0, B_BUTTON, SDL_CONTROLLER_BUTTON_Y);
     P(A_ESC, 0, B_BUTTON, SDL_CONTROLLER_BUTTON_BACK); P(A_MENU, 0, B_BUTTON, SDL_CONTROLLER_BUTTON_START);
     P(A_MENU, 1, B_BUTTON, SDL_CONTROLLER_BUTTON_GUIDE); P(A_AUTO, 0, B_BUTTON, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+    P(A_LSHIFT, 0, B_AXIS, SDL_CONTROLLER_AXIS_TRIGGERLEFT * 2); P(A_RSHIFT, 0, B_AXIS, SDL_CONTROLLER_AXIS_TRIGGERRIGHT * 2);
 }
 void bind_set(Bind t[A_N][2], int action, int slot, Bind b) {
     if (b.kind) for (int a = 0; a < A_N; a++) for (int s = 0; s < 2; s++)     /* nichts doppelt belegen */
@@ -81,8 +96,8 @@ static PadMap *map_for(const char *guid, int raw) {
 
 /* Dateien aus aelteren Versionen kennen neue Aktionen nicht: deren Vorgabe weicht einer schon vergebenen Taste */
 static void yield(Bind t[A_N][2], int action, Bind b) {
-    static const int fresh[] = {A_AUTO, A_SAVE, A_LOAD, A_KBD};
-    for (int i = 0; i < 4; i++) for (int s = 0; s < 2; s++)
+    static const int fresh[] = {A_AUTO, A_SAVE, A_LOAD, A_KBD, A_LSHIFT, A_RSHIFT};
+    for (int i = 0; i < 6; i++) for (int s = 0; s < 2; s++)
         if (fresh[i] != action && b.kind && t[fresh[i]][s].kind == b.kind && t[fresh[i]][s].id == b.id) t[fresh[i]][s] = (Bind){0};
 }
 
@@ -175,7 +190,7 @@ void settings_save(void) {
     for (int a = 0; a < A_N; a++) for (int s = 0; s < 2; s++) fprintf(f, "taste %s %d %d %d\n", action_id[a], s, set.key[a][s].kind, set.key[a][s].id);
     for (int m = 0; m < n_maps; m++) for (int a = 0; a < A_N; a++) for (int s = 0; s < 2; s++)
         fprintf(f, "pad %s %d %s %d %d %d\n", maps[m].guid, maps[m].raw, action_id[a], s, maps[m].b[a][s].kind, maps[m].b[a][s].id);
-    if (fclose(f) || rename(tmp, path)) perror(path);
+    if (fclose(f) || file_replace(tmp, path)) perror(path);
 }
 
 /* -- Controller -------------------------------------------------------- */
@@ -188,11 +203,13 @@ void pads_event(const SDL_Event *e) {
         Pad p = {0};
         int i = e->jdevice.which;
         SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(i);
-        for (int k = 0; k < n_pads; k++) if (pads[k].id == id) return;
+        for (int k = 0; k < n_pads; k++) if (id >= 0 && pads[k].id == id) return;
         if (SDL_IsGameController(i) && (p.gc = SDL_GameControllerOpen(i))) p.j = SDL_GameControllerGetJoystick(p.gc);
         else p.j = SDL_JoystickOpen(i);
         if (!p.j) return;
+#ifndef HANDHELD
         if (!p.gc && SDL_JoystickNumButtons(p.j) < 1) { SDL_JoystickClose(p.j); return; }
+#endif
         char guid[40];
         SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(p.j), guid, sizeof guid);
         const char *n = p.gc ? SDL_GameControllerName(p.gc) : SDL_JoystickName(p.j);
@@ -333,6 +350,8 @@ static void sticks_clear(void) {
     if (net_state == NET_PLAYING) net_stick(0, 0); else memset(joy, 0, 4);
     for (int p = 0; p < 4; p++) pulse(p, 0, 0);
 }
+static int tap_code, tap_left;
+void input_tap(int code) { tap_code = code; tap_left = 12; }        /* erst eine kurze Pause, dann sechs Bilder gedrueckt */
 void input_release(void) {
     for (int c = 0; c < 128; c++) if (key_down[c]) send_key(c, 0);
     memset(act_down, 0, sizeof act_down);
@@ -384,7 +403,8 @@ void input_net(const NetInput in[NET_MAX], int n, const NetRules *r) {
     if (right) joy[0] |= 32;
 }
 int input_poll(void) {
-    static const int code[A_N] = {[A_SPACE] = 0x40, [A_ESC] = 0x45, [A_RETURN] = 0x44};
+    if (tap_left) { tap_left--; if (tap_left == 6) send_key(tap_code, 1); if (!tap_left) send_key(tap_code, 0); }
+    static const int code[A_N] = {[A_SPACE] = 0x40, [A_ESC] = 0x45, [A_RETURN] = 0x44, [A_LSHIFT] = 0x60, [A_RSHIFT] = 0x61};
     const u8 *k = SDL_GetKeyboardState(0);
     u8 now_down[A_N] = {0}, stick[4] = {0}, turbo[4] = {0};
     int any = 0, todo = DO_NOTHING, kb = keyboard_used(), p1 = device_player(0), p2 = device_player(1);

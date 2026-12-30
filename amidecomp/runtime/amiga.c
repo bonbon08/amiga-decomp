@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include "mods.h"
+#include "platform.h"
 #include "amiga.h"
 #include "remaster.h"
 #include "state.h"
@@ -290,7 +291,7 @@ void disk_flush(void) {
             ok = fwrite(head, 8, 1, f) == 1 && fwrite(from, head[1] ? (head[1] + 7) / 8 : 5632, 1, f) == 1;
         }
         if (f && fclose(f)) ok = 0;
-        if (ok && rename(tmp, path)) ok = 0;
+        if (ok && file_replace(tmp, path)) ok = 0;
         if (!ok) { perror(path); if (f) remove(tmp); save_failed = 1; }
         else for (int t = 0; t < TRACKS; t++) if (changed[k][t]) changed[k][t] = 1;
     }
@@ -885,6 +886,11 @@ static void add_modulo(void) {
     for (int p = 0; p < mod_due; p++) set_ptr(BPL1PT + p * 4, PTR(BPL1PT + p * 4) + (i16)REG(p & 1 ? BPL2MOD : BPL1MOD));
     mod_due = 0;
 }
+static u64 spread[256], spread2[16];         /* Bits eines Bytes auf acht Bytes verteilt; spread2: vier Bits, jedes doppelt */
+static void spread_init(void) {
+    for (int b = 0; b < 256; b++) { u8 v[8]; for (int i = 0; i < 8; i++) v[i] = b >> (7 - i) & 1; memcpy(&spread[b], v, 8); }
+    for (int b = 0; b < 16; b++) { u8 v[8]; for (int i = 0; i < 8; i++) v[i] = b >> (3 - i / 2) & 1; memcpy(&spread2[b], v, 8); }
+}
 static void fetch_line(void) {
     fetched = 1;
     u16 con = REG(BPLCON0);
@@ -916,7 +922,11 @@ static void fetch_line(void) {
         for (int w = 0; w < words; w++) {
             u16 d = chip16(pt);
             pt += 2;
-            if (hires) {
+            if (x + 32 <= 1024) {    /* je Byte acht Bildpunkte auf einmal; lores doppelt breit */
+                u64 q;
+                if (hires) for (int k = 0; k < 2; k++, x += 8) { memcpy(&q, pix + x, 8); q |= spread[k ? d & 255 : d >> 8] << p; memcpy(pix + x, &q, 8); }
+                else for (int k = 12; k >= 0; k -= 4, x += 8) { memcpy(&q, pix + x, 8); q |= spread2[d >> k & 15] << p; memcpy(pix + x, &q, 8); }
+            } else if (hires) {
                 for (int i = 0; i < 16; i++, x++) if (d << i & 0x8000 && x < 1024) pix[x] |= 1 << p;
             } else {
                 for (int i = 0; i < 16; i++, x += 2) if (d << i & 0x8000 && x < 1023) pix[x] |= 1 << p, pix[x + 1] |= 1 << p;
@@ -939,6 +949,7 @@ static void sprite_draw(int n, int x) {
         } else if (!have || have > pair || (have == pair && !(n & 1))) *q = pair << 4 | c | (AGA && n & 1 ? 0x200 : 0);
     }
 }
+static void draw_span(int from, int x);
 /* zeichnet die Zeile bis Lores-Spalte x mit den jetzt gueltigen Registern */
 static void draw_to(int x) {
     if (x > 512) x = 512;
@@ -947,8 +958,43 @@ static void draw_to(int x) {
         int sx = (spr[n].pos & 0xFF) * 2 + (spr[n].ctl & 1) + 1;
         if (sx >= drawn && sx < x) sprite_draw(n, sx);
     }
+    int y = vpos - FB_Y0, con = REG(BPLCON0), from = drawn;
+    drawn = x;
+    if (y < 0 || y >= FB_H) return;
+    if ((con & 0x800) || (AGA && (con & 0x410 || con & 1 || REG(BPLCON4) >> 8 || (con >> 12 & 7) == 6))) { draw_span(from, x); return; }
+    /* Ueblicher Fall: Flaechen ohne Sprites am Stueck */
+    if (from < FB_X0) from = FB_X0;
+    if (x > FB_X0 + FB_W / 2) x = FB_X0 + FB_W / 2;
+    if (from >= x) return;
+    int hs = REG(DIWSTRT) & 0xFF, he = (REG(DIWSTOP) & 0xFF) | 0x100;
+    if (diw_high) { hs |= (REG(DIWHIGH) & 0x20) << 3; he = (he & 0xFF) | (REG(DIWHIGH) & 0x2000) >> 5; }
+    if (!diw_open || he <= from || hs >= x) hs = he = x;
+    if (hs < from) hs = from;
+    if (he > x) he = x;
+    u32 *out = framebuffer[y] - FB_X0 * 2, back = palette[0], two[64];
+    const u32 *tab = palette;
+    for (int i = from * 2; i < hs * 2; i++) out[i] = back;
+    if (con & 0x400 && he > hs) {
+        if (he - hs < 24) { draw_span(hs, he); hs = he; }
+        else for (int v = 0; v < 64; v++) {
+            int a = (v & 1) | (v >> 1 & 2) | (v >> 2 & 4), b = (v >> 1 & 1) | (v >> 2 & 2) | (v >> 3 & 4);
+            two[v] = (REG(BPLCON2) & 0x40 ? b : !a && b) ? palette[8 + b] : palette[a];
+            tab = two;
+        }
+    }
+    for (int px = hs; px < he;) {
+        u64 any = 0;
+        int n = he - px < 4 ? he - px : 4;
+        memcpy(&any, sprbuf + px, n * 2);
+        if (any) draw_span(px, px + n);
+        else for (int i = px * 2; i < (px + n) * 2; i++) out[i] = tab[pix[i]];
+        px += n;
+    }
+    for (int i = he * 2; i < x * 2; i++) out[i] = back;
+}
+static void draw_span(int from, int x) {
     int y = vpos - FB_Y0;
-    if (y >= 0 && y < FB_H) {
+    {
         u16 con = REG(BPLCON0), con2 = REG(BPLCON2);
         int hs = REG(DIWSTRT) & 0xFF, he = (REG(DIWSTOP) & 0xFF) | 0x100;
         if (diw_high) { hs |= (REG(DIWHIGH) & 0x20) << 3; he = (he & 0xFF) | (REG(DIWHIGH) & 0x2000) >> 5; }
@@ -961,7 +1007,7 @@ static void draw_to(int x) {
         int second = shift[REG(BPLCON3) >> 10 & 7];
 #endif
         int pf1 = con2 & 7, pf2 = con2 >> 3 & 7;
-        for (int px = drawn; px < x; px++) {
+        for (int px = from; px < x; px++) {
             int in = diw_open && px >= hs && px < he;
             u16 s = sprbuf[px];
             for (int h = 0; h < 2; h++) {
@@ -1020,7 +1066,6 @@ static void draw_to(int x) {
             }
         }
     }
-    drawn = x;
 }
 
 /* -- Copper ----------------------------------------------------------- */
@@ -1293,6 +1338,7 @@ void hw_write(u32 a, u32 v, int size) {
 }
 void hw_reset(Cpu *c) {
     (void)c;
+    spread_init();
     memset(custom, 0, sizeof custom);
     memset(cia, 0, sizeof cia);
     cia[1].prb = 0xFF;
@@ -1334,10 +1380,10 @@ static void run_until(u64 end) {
         cpu.cyc = cpu.debt = 0;
     }
 }
-static u64 clock;
+static u64 line_clock;
 void amiga_state(State *s) {
     ST(s, custom); ST(s, cia); ST(s, keys); ST(s, key_held); ST(s, key_r); ST(s, key_w); ST(s, key_wait);
-    ST(s, slice_end); ST(s, line_start); ST(s, clock); ST(s, vpos); ST(s, frame_count); ST(s, blit_done);
+    ST(s, slice_end); ST(s, line_start); ST(s, line_clock); ST(s, vpos); ST(s, frame_count); ST(s, blit_done);
     for (int i = 0; i < 4; i++) { ST(s, drive[i].cyl); ST(s, drive[i].motor); ST(s, drive[i].change); }
     ST(s, dsk_armed); ST(s, dsk_pos); ST(s, dsk_synced); ST(s, dsk_done); ST(s, dsk_pos_time);
     ST(s, aud); ST(s, afrac); ST(s, lp); ST(s, palette); ST(s, spr); ST(s, cop);
@@ -1363,11 +1409,11 @@ void amiga_frame(void) {
     mods_frame();
     if (rm_wide) rm_objects_frame();
     for (vpos = 0; vpos < LINES; vpos++) {
-        line_start = clock;
+        line_start = line_clock;
         begin_line();
         cpu.cyc = cpu.debt = 0;
-        clock += LINE_CYC;
-        run_until(clock);
+        line_clock += LINE_CYC;
+        run_until(line_clock);
         index_sync();
         if (rm_wide) rm_objects_poll();
     }

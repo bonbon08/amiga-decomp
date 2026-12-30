@@ -7,6 +7,7 @@
 #include <time.h>
 #include "amiga.h"
 #include "dos.h"
+#include "platform.h"
 #include "remaster.h"
 #include "state.h"
 
@@ -53,7 +54,7 @@ const char *state_save(const char *path) {
     FILE *f = fopen(tmp, "wb");
     int ok = f && fwrite(data, n, 1, f) == 1;
     if (f && fclose(f)) ok = 0;
-    if (ok && rename(tmp, path)) ok = 0;
+    if (ok && file_replace(tmp, path)) ok = 0;
     if (!ok && f) remove(tmp);
     free(data);
     return ok ? 0 : "Datei nicht schreibbar";

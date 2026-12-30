@@ -129,7 +129,7 @@ def test_demo_is_built_in(tmp_path, monkeypatch):
     script.write_text("40 start\n90 end\n10 joy1 8\n")
     assert port.demo_for(disk, None) == (script, 40)
     seen = []
-    port._with_demo(tmp_path / "spiel", disk, None, {"@/a.adf": disk}, ["@/a.adf"], lambda text: (seen.append(text), port.build(tmp_path / "spiel", [], text)), lambda *_: None)
+    port._with_demo(tmp_path / "spiel", disk, None, {"@/a.adf": disk}, ["@/a.adf"], lambda to, text, device: (seen.append(text), port.build(to, [], text)), lambda *_: None)
     assert len(seen) == 2 and "--demo-state" in seen[1] and "--demo-state" not in seen[0]
     r = subprocess.run([str(tmp_path / "spiel"), "--load-state", "@/demo/anfang.bin", "--frames", "1", "--save-state", str(tmp_path / "x")], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr

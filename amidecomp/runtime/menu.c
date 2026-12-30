@@ -62,7 +62,7 @@ void ui_banner(SDL_Renderer *r, const char *s) {
 
 /* -- Inhalt ------------------------------------------------------------ */
 enum { M_RESUME, M_H1, M_FULL, M_ASPECT, M_INTEGER, M_WIDE, M_HD, M_SMOOTH, M_SKY, M_H2, M_VOLUME, M_AUDIO, M_TONE,
-       M_H3, M_SOURCE, M_MOUSE, M_PLAYERS, M_WHO, M_KEYS, M_KEYS2, M_PAD, M_PORT, M_AUTO, M_H4, M_DISK, M_SLOT, M_SAVE, M_LOAD, M_RESTART, M_START, M_LEARN, M_TITLE, M_QUIT, M_N };
+       M_H3, M_SOURCE, M_MOUSE, M_PLAYERS, M_WHO, M_KEYS, M_KEYS2, M_PAD, M_PORT, M_AUTO, M_TAP, M_H4, M_DISK, M_SLOT, M_SAVE, M_LOAD, M_RESTART, M_START, M_LEARN, M_TITLE, M_QUIT, M_N };
 enum { S_CONTINUE, S_PLAY, S_VARIANT, S_LOAD, S_SAVES, S_MODS, S_NET, S_SETUP, S_QUIT, S_N };
 #define GAMES 4
 enum { N_HOST, N_JOIN, N_GAME, N_BACK = N_GAME + GAMES, N_N };
@@ -75,7 +75,14 @@ static int n_games, typing, variant, can_continue;
 const char *menu_variant(void) { return game.n_variants ? game.variant[variant].order : 0; }
 static const char *label[M_N] = {"Weiterspielen", "Bild", "Vollbild", "Seitenverhältnis", "Nur ganze Vielfache", "Breitbild (mehr Level)", "Auflösung",
     "Kanten glätten", "Himmel glätten", "Ton", "Lautstärke", "Ausgabegerät", "Testton abspielen", "Steuerung", "Eingabe", "Richtungen steuern", "Spieler gleichzeitig", "Geräte verteilen",
-    "Tastatur belegen", "Zweite Tastaturbelegung", "Controller belegen", "Joystick-Anschluss", "Dauerfeuer", "Spiel", "Diskette in DF0", "Speicherplatz", "Stand speichern", "Stand laden", "Neu starten", "Startmenü beim Start", "Weiterlernen", "Zum Startmenü", "Beenden"};
+    "Tastatur belegen", "Zweite Tastaturbelegung", "Controller belegen", "Joystick-Anschluss", "Dauerfeuer", "Amiga-Taste drücken", "Spiel", "Diskette in DF0", "Speicherplatz", "Stand speichern", "Stand laden", "Neu starten", "Startmenü beim Start", "Weiterlernen", "Zum Startmenü", "Beenden"};
+/* Amiga-Tasten fuer Geraete ohne Tastatur */
+static const struct { const char *name; u8 code; } taps[] = {{"F1", 0x50}, {"F2", 0x51}, {"F3", 0x52}, {"F4", 0x53}, {"F5", 0x54}, {"F6", 0x55}, {"F7", 0x56}, {"F8", 0x57}, {"F9", 0x58}, {"F10", 0x59},
+    {"1", 1}, {"2", 2}, {"3", 3}, {"4", 4}, {"5", 5}, {"6", 6}, {"7", 7}, {"8", 8}, {"9", 9}, {"0", 10}, {"Return", 0x44}, {"Leertaste", 0x40}, {"Escape", 0x45}, {"Rücktaste", 0x41}, {"Tab", 0x42}, {"Help", 0x5F},
+    {"A", 0x20}, {"B", 0x35}, {"C", 0x33}, {"D", 0x22}, {"E", 0x12}, {"F", 0x23}, {"G", 0x24}, {"H", 0x25}, {"I", 0x17}, {"J", 0x26}, {"K", 0x27}, {"L", 0x28}, {"M", 0x37}, {"N", 0x36}, {"O", 0x18}, {"P", 0x19},
+    {"Q", 0x10}, {"R", 0x13}, {"S", 0x21}, {"T", 0x14}, {"U", 0x16}, {"V", 0x34}, {"W", 0x11}, {"X", 0x32}, {"Y", 0x15}, {"Z", 0x31}};
+#define N_TAPS (int)(sizeof taps / sizeof *taps)
+static int tap;
 static int playing(void) { return net_state == NET_PLAYING; }
 static int wide_page(void) { return page < PAGE_START; }
 static int header(int i) { return page == PAGE_LOBBY ? i < L_START : page == PAGE_MAIN && (i == M_H1 || i == M_H2 || i == M_H3 || i == M_H4); }
@@ -86,8 +93,12 @@ static int hidden(int i) {
     if (page == PAGE_NET) return i >= N_GAME + n_games && i < N_BACK;
     if (page == PAGE_LOBBY) return i == L_START && net_state != NET_HOSTING;
     if (page != PAGE_MAIN) return 0;
-    if (starting) return i == M_H4 || (i >= M_DISK && i != M_START && i != M_LEARN);
+    if (starting) return i == M_TAP || i == M_H4 || (i >= M_DISK && i != M_START && i != M_LEARN);
     if (playing() && (i == M_DISK || i == M_SLOT || i == M_SAVE || i == M_LOAD || i == M_MOUSE || i == M_PORT || i == M_PLAYERS || i == M_WHO || i == M_WIDE || (i == M_RESTART && net_seat))) return 1;
+    
+#ifdef NO_LEARN
+    if (i == M_LEARN) return 1;
+#endif
     return i == M_DISK && (disk_count() < 2 || game.auto_disk || dos_on);
 }
 static int actions(void) { return page == PAGE_KEYS2 ? A_STICK : page == PAGE_WHO ? DEVICES : A_N; }      /* Zeilen vor "Standard" und "Zurueck" */
@@ -138,6 +149,7 @@ static void value(int i, char *o, int n) {
         break; }
     case M_PAD: snprintf(o, n, "%s", pad_current() ? pad_current()->name : "keiner angeschlossen"); break;
     case M_AUTO: if (set.autofire) snprintf(o, n, "%d Schuss/s", fire_rates[set.autofire]); else snprintf(o, n, "%s", no); break;
+    case M_TAP: snprintf(o, n, "%s", taps[tap].name); break;
     case M_DISK: snprintf(o, n, "%d von %d: %s", disk_current() + 1, disk_count(), disk_name(disk_current())); break;
     case M_SLOT: state_label(set.slot, o, n); break;
     case M_MOUSE: snprintf(o, n, "%s", set.mouse ? "Mauszeiger" : "Joystick"); break;
@@ -195,6 +207,7 @@ static int change(int i, int d) {
         else if (set.players == 1) snprintf(note, sizeof note, "Alle steuern dieselbe Figur: richtig, wenn man reihum spielt (bis 8).");
         return DO_NOTHING;
     case M_AUTO: set.autofire = (set.autofire + d + 4) % 4; return DO_NOTHING;
+    case M_TAP: tap = (tap + d + N_TAPS) % N_TAPS; return DO_NOTHING;
     case M_DISK: disk_swap((disk_current() + d + disk_count()) % disk_count()); return DO_NOTHING;
     case M_SLOT: set.slot = (set.slot - 1 + d + SLOTS) % SLOTS + 1; return DO_NOTHING;
     case M_WIDE:
@@ -328,6 +341,7 @@ static int enter(void) {
     case M_KEYS2: open_page(PAGE_KEYS2); return DO_NOTHING;
     case M_WHO: open_page(PAGE_WHO); return DO_NOTHING;
     case M_PAD: if (pad_current()) open_page(PAGE_PAD); else snprintf(note, sizeof note, "Kein Controller gefunden. Einstecken genügt, kein Neustart nötig."); return DO_NOTHING;
+    case M_TAP: settings_save(); input_tap(taps[tap].code); return DO_CLOSE;
     case M_TONE: return DO_TONE;
     case M_SAVE: settings_save(); return DO_SAVE;
     case M_LOAD: settings_save(); return DO_LOAD;
@@ -364,6 +378,12 @@ int menu_event(const SDL_Event *e) {
     }
     if (e->type == SDL_KEYDOWN) {
         SDL_Scancode s = e->key.keysym.scancode;
+#ifdef HANDHELD
+        if (!capture) {
+            if (s == SDL_SCANCODE_LCTRL) s = SDL_SCANCODE_RETURN; else if (s == SDL_SCANCODE_LALT) s = SDL_SCANCODE_ESCAPE;
+            else if (s == SDL_SCANCODE_HOME) s = SDL_SCANCODE_F12;
+        }
+#endif
         if (capture) {
             if (e->key.repeat) return DO_NOTHING;
             if (s == SDL_SCANCODE_F12 || (s == SDL_SCANCODE_ESCAPE && (page == PAGE_PAD || sel != A_ESC))) { capture = 0; return DO_NOTHING; }

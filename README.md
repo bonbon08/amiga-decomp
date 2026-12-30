@@ -43,6 +43,7 @@ Was beim Spielen nicht erreicht wurde, führt der Interpreter aus. Weitere Läuf
 |---|---|
 | [Grafische Oberfläche](docs/GUI.md) | alles mit der Maus: übersetzen, Grafikpakete, zerlegen |
 | [Spiele nach C übersetzen](docs/GAMES.md) | Übersetzer, Bedienung, Netzwerkspiel, mehrere Disketten, Originale, Einzeldatei, AGA |
+| [Pi, RG350M, Switch](docs/DEVICES.md) | Spiele für Raspberry Pi (32 Bit), RG350M und Nintendo Switch bauen |
 | [Mods und Spielstände](docs/MODS.md) | Mods benutzen und machen, Spielstände exportieren und importieren |
 | [Remaster-Optionen](docs/REMASTER.md) | Auflösung, Glättung, Grafikpakete, Breitbildprofile |
 | [Disketten zerlegen](docs/ANALYSIS.md) | Dateien, Grafik, Klang, Entpacker, Assembler, Pseudo-C |

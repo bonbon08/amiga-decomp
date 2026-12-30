@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include "amiga.h"
 #include "mods.h"
+#include "platform.h"
 #include "profile.h"
 #include "state.h"
 #include "zip.h"
@@ -71,7 +72,7 @@ const char *saves_export(const char *path) {
     int n = snprintf(text, sizeof text, "name %s\ndisk %016llx\n", *game.name ? game.name : disk_name(0), (unsigned long long)disk_hash());
     zip_add(&z, LABEL, (u8 *)text, n);
     each(add, &z);
-    if (!zip_end(&z) || rename(tmp, path)) { remove(tmp); return "Datei nicht schreibbar"; }
+    if (!zip_end(&z) || file_replace(tmp, path)) { remove(tmp); return "Datei nicht schreibbar"; }
     return 0;
 }
 static int label_id(const Zip *z, unsigned long long *id) {
@@ -131,7 +132,7 @@ const char *saves_import(const char *path, char *what, int max) {
         FILE *o = fopen(tmp, "wb");
         int ok = o && fwrite(f->data, 1, f->size, o) == f->size;
         if (o && fclose(o)) ok = 0;
-        if (!ok || rename(tmp, p)) err = "Datei nicht schreibbar";
+        if (!ok || file_replace(tmp, p)) err = "Datei nicht schreibbar";
     }
     zip_free(&z);
     if (!err) snprintf(what, max, "%d Speicherplätze%s", slots, disks ? " und der Stand auf Diskette" : "");

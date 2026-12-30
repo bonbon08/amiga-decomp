@@ -86,7 +86,7 @@ int main(void) {
     cfg.mkdir(parents=True)
     (cfg / "einstellungen.txt").write_text("glaetten 1\ntaste feuer 0 1 225\n")     # Datei der Vorversion
     flags = subprocess.run(["sdl2-config", "--cflags", "--libs"], capture_output=True, text=True, check=True).stdout.split()
-    subprocess.run(["gcc", "-w", f"-I{RT}", str(tmp_path / "t.c"), str(RT / "input.c"), "-o", str(tmp_path / "t"), *flags], check=True)
+    subprocess.run(["gcc", "-w", f"-I{RT}", str(tmp_path / "t.c"), str(RT / "input.c"), str(RT / "platform.c"), "-o", str(tmp_path / "t"), *flags], check=True)
     subprocess.run([str(tmp_path / "t")], check=True, env={**os.environ, "XDG_CONFIG_HOME": str(tmp_path / "cfg")})
 
 
@@ -149,7 +149,7 @@ static void type(int scancode, int sym, int down) { SDL_KeyboardEvent e = {.type
 def input_program(tmp_path, main):
     (tmp_path / "t.c").write_text(STUBS + main)
     flags = subprocess.run(["sdl2-config", "--cflags", "--libs"], capture_output=True, text=True, check=True).stdout.split()
-    subprocess.run(["gcc", "-w", f"-I{RT}", str(tmp_path / "t.c"), str(RT / "input.c"), "-o", str(tmp_path / "t"), *flags], check=True)
+    subprocess.run(["gcc", "-w", f"-I{RT}", str(tmp_path / "t.c"), str(RT / "input.c"), str(RT / "platform.c"), "-o", str(tmp_path / "t"), *flags], check=True)
     subprocess.run([str(tmp_path / "t")], check=True, env={**os.environ, "XDG_CONFIG_HOME": str(tmp_path)})
 
 

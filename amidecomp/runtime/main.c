@@ -15,6 +15,7 @@
 #include "learn.h"
 #include "mods.h"
 #include "recomp.h"
+#include "platform.h"
 int window_main(const char *title, int scale);
 int start_menu = 1, keep_learning = 1;
 const char *demo_state, *demo_input;
@@ -75,7 +76,14 @@ static int net_headless(int frames, int others, const char *to, const char *shot
     net_leave();
     return done == frames ? 0 : 1;
 }
-int main(int argc, char **given) {
+static int run(int argc, char **given);
+int main(int argc, char **argv) {
+    platform_start(argc, argv);
+    int rc = run(argc, argv);
+    platform_end();
+    return rc;
+}
+static int run(int argc, char **given) {
     /* eingebaute Optionen zuerst, damit die eigenen sie ueberstimmen */
     int n_args = 0;
     while (embedded_args[n_args]) n_args++;

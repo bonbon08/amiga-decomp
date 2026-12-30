@@ -1,0 +1,8 @@
+# The Chaos Engine 2 (3 Disketten)
+name The Chaos Engine 2
+disk 5942c2c61ce754dd
+input joystick
+players 2
+nodisks
+info Controller oder Pfeiltasten, Strg/Enter: schießen. Das Laden eines Levels dauert etwas.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

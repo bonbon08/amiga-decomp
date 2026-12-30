@@ -1,0 +1,7 @@
+# Speedball 2: Brutal Deluxe (1 Diskette)
+name Speedball 2: Brutal Deluxe
+disk 129ded4d13694a44
+input joystick
+players 2
+info Controller oder Pfeiltasten, Strg/Enter: Feuer. Escape verlässt die Trainingshalle.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

@@ -1,0 +1,6 @@
+# Populous II (2 Disketten)
+name Populous II
+disk c337a1e446104582
+input mouse
+info Maus: links Land heben, rechts Land senken. Die Frage am Anfang nimmt in dieser Fassung jede Eingabe.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

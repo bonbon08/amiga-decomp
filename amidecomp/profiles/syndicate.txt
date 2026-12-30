@@ -1,0 +1,6 @@
+# Syndicate (4 Disketten)
+name Syndicate
+disk 5ed946d393a54af8
+input mouse
+info Maus: links laufen und auswählen, rechts schießen.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

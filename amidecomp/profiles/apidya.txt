@@ -1,0 +1,7 @@
+# Apidya (2 Disketten)
+name Apidya
+disk 725ef9559e024eb4
+input joystick
+players 2
+info Trainer am Anfang: START GAME mit der Maus wählen, beide Maustasten setzen fort.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

@@ -1,0 +1,6 @@
+# Pinball Magic (1 Diskette)
+name Pinball Magic
+disk e5bc7db94f788148
+input mouse
+info Linke Maustaste halten und Maus zurückziehen: Feder spannen. Loslassen schießt die Kugel ab.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

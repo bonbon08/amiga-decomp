@@ -1,0 +1,40 @@
+1250 start
+4400 end
+400 joy1 16
+408 joy1 0
+550 joy0 16
+558 joy0 0
+700 joy1 16
+708 joy1 0
+850 joy0 16
+858 joy0 0
+1300 joy0 16
+1321 mouse 0 10
+1322 mouse 0 10
+1323 mouse 0 10
+1324 mouse 0 10
+1325 mouse 0 10
+1326 mouse 0 10
+1400 joy0 0
+1700 joy0 16
+1708 joy0 0
+1750 joy0 16
+1758 joy0 0
+2000 joy0 16
+2021 mouse 0 10
+2022 mouse 0 10
+2023 mouse 0 10
+2024 mouse 0 10
+2025 mouse 0 10
+2026 mouse 0 10
+2027 mouse 0 10
+2028 mouse 0 10
+2029 mouse 0 10
+2030 mouse 0 10
+2100 joy0 0
+2300 joy0 16
+2360 joy0 0
+2500 joy0 32
+2530 joy0 0
+2600 joy0 16
+2660 joy0 0

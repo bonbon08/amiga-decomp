@@ -1,5 +1,8 @@
 # North & South (1 Diskette)
 name North & South
-os
+disk fd7c609ba4f070ed
 input joystick
 players 2
+os
+info Zuerst mit der Maus eine Flagge wählen, dann GO. Schlachten: Controller oder Pfeiltasten.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

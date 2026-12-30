@@ -60,6 +60,8 @@ def test_commands_fit_the_parser(tmp_path):
     a = parse(g.bundle(tmp_path / "x", opts, pack=True))
     assert shlex.split(a.options) == opts.args() and a.pack == str(g.pack)
     assert parse(g.bundle(tmp_path / "x", gui.Options())).options == ""
+    a = parse(g.bundle(tmp_path / "x", opts, target="rg350"))
+    assert a.target == "rg350" and "--hd" not in a.options and "--aa" not in a.options and "--wide" in a.options
     assert g.play(opts)[0].endswith("/a_b") and "--wide" in g.play(opts)
 
 
@@ -67,6 +69,7 @@ def test_aga_commands(tmp_path):
     g = gui.Game([tmp_path / "a.adf"], tmp_path / "spiel", aga=True)
     build, learn, again = g.learn_playing()
     assert parse(build).learned is None
+    assert parse(g.bundle(tmp_path / "x", gui.Options(), target="pi")).target == "pi"
     assert learn[0] == str(g.exe) and learn[2].endswith("aga/learn/000.txt")
     assert parse(again).learned == str(g.learned)
     Path(learn[2]).write_text("")

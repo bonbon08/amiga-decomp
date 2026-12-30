@@ -1,0 +1,8 @@
+# Flashback (4 Disketten)
+name Flashback
+disk cb212c8163641547
+input joystick
+# INSERT FLASHBACK DISK n: die Nummer steht bei b3eec
+insert a5eea a5f5a 0839000200bfe001 @b3eec 10
+info Schutzabfrage am Anfang: diese Fassung nimmt jede Eingabe, danach Enter. Disketten wechseln von selbst.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

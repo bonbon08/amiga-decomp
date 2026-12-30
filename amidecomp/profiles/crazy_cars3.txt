@@ -1,0 +1,6 @@
+# Crazy Cars III (2 Disketten)
+name Crazy Cars III
+disk 602a3dfeaea6dc44
+input joystick
+info Controller oder Pfeiltasten: Zeiger und Lenken, hoch: Gas, Strg/Enter: auswählen.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

@@ -7,7 +7,7 @@ import shlex
 import signal
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 try:
@@ -87,9 +87,9 @@ class Game:
     def runs(self) -> int:
         return len(list((self.learned / "learn").glob("*.txt")))
 
-    def build_aga(self, out: Path | None = None) -> list[str]:
+    def build_aga(self, out: Path | None = None, target: str = "") -> list[str]:
         learned = ["--learned", self.learned] if self.runs else []
-        return amidecomp("aga", *self.disks, "-o", out or self.exe, *learned)
+        return amidecomp("aga", *self.disks, "-o", out or self.exe, *learned, *(["--target", target] if target else []))
 
     def learn_playing(self) -> list[list[str]]:
         if not self.aga:
@@ -113,10 +113,12 @@ class Game:
         return [str(self.exe), *map(str, self.disks), *(["--profile", str(self.profile)] if self.profile else []),
                 *(["--pack", str(self.pack)] if pack else []), *options.args(), *(["--dump-gfx", str(dump)] if dump else [])]
 
-    def bundle(self, out: Path, options: Options, pack: bool = False) -> list[str]:
+    def bundle(self, out: Path, options: Options, pack: bool = False, target: str = "") -> list[str]:
         if self.aga:
-            return self.build_aga(out)
-        return amidecomp("bundle", *self.disks, "--learned", self.folder, "-o", out, *(["--pack", self.pack] if pack else []),
+            return self.build_aga(out, target)
+        if target:                                                  # Vergroessern ist fuer die kleinen Geraete zu teuer
+            options = replace(options, hd=1, aa=0)
+        return amidecomp("bundle", *self.disks, "--learned", self.folder, "-o", out, *(["--pack", self.pack] if pack else []), *(["--target", target] if target else []),
                          f"--options={shlex.join(options.args())}")
 
 
@@ -334,8 +336,12 @@ class Window(QMainWindow):
         lay.addWidget(group("2. Einstellen und spielen", form, row(self.play_button), self.play_note))
 
         self.bundle_button = button("Programmdatei bauen …", self.bundle)
+        self.target = QComboBox()
+        for text, name in (("diesen PC", ""), ("Raspberry Pi (32 Bit)", "pi"), ("RG350M", "rg350"), ("Nintendo Switch (Homebrew)", "switch")):
+            self.target.addItem(text, name)
+        self.target.setToolTip("Voraussetzungen und Bedienung: docs/DEVICES.md. Vergrößerung und Kantenglättung bleiben auf den Geräten aus.")
         lay.addWidget(group("3. Alles in eine Datei packen", hint("Diskette, Profil, Einstellungen und SDL in einem Programm. Beim ersten Mal wird SDL geladen und gebaut. "
-                            "Die Datei enthält das Spiel und darf nicht weitergegeben werden."), row(self.bundle_button)))
+                            "Die Datei enthält das Spiel und darf nicht weitergegeben werden."), row(QLabel("Für:"), self.target, self.bundle_button)))
         lay.addStretch(1)
         return page
 
@@ -640,7 +646,7 @@ class Window(QMainWindow):
         if out.resolve() in {self.game.exe.resolve(), *(d.resolve() for d in self.game.disks)}:
             QMessageBox.warning(self, "Anderer Name nötig", "Diese Datei wird zum Bauen gebraucht. Bitte einen anderen Namen wählen.")
             return
-        self.run([self.game.bundle(out, self.options(), self.with_pack())], "Baue Programmdatei")
+        self.run([self.game.bundle(out, self.options(), self.with_pack(), self.target.currentData())], "Baue Programmdatei")
 
     def dump_graphics(self) -> None:
         d = self.game.pack_dir

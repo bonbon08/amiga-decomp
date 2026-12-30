@@ -1,0 +1,77 @@
+7200 start
+8900 end
+1000 joy0 16
+1008 joy0 0
+1300 joy0 16
+1308 joy0 0
+1600 joy0 16
+1608 joy0 0
+1900 joy0 16
+1908 joy0 0
+2200 joy0 16
+2208 joy0 0
+2500 joy0 16
+2508 joy0 0
+2800 joy0 16
+2808 joy0 0
+3100 joy0 16
+3108 joy0 0
+3501 mouse 10 6
+3502 mouse 10 7
+3503 mouse 10 6
+3504 mouse 10 7
+3505 mouse 10 7
+3506 mouse 10 6
+3507 mouse 10 7
+3508 mouse 10 6
+3509 mouse 10 7
+3510 mouse 10 7
+3511 mouse 10 6
+3512 mouse 10 7
+3513 mouse 10 7
+3514 mouse 10 6
+3515 mouse 10 7
+3516 mouse 10 6
+3517 mouse 10 7
+3518 mouse 10 7
+3519 mouse 10 6
+3520 mouse 10 7
+3521 mouse 10 6
+3522 mouse 10 7
+3523 mouse 10 7
+3524 mouse 10 6
+3525 mouse 10 7
+3526 mouse 10 7
+3600 joy0 16
+3608 joy0 0
+4201 mouse -10 9
+4202 mouse -10 9
+4203 mouse -10 10
+4204 mouse -10 9
+4205 mouse -10 10
+4206 mouse -10 9
+4207 mouse -10 10
+4208 mouse -10 9
+4209 mouse -10 10
+4210 mouse -9 9
+4211 mouse -10 10
+4212 mouse -10 9
+4213 mouse -10 10
+4214 mouse -10 9
+4215 mouse -10 10
+4216 mouse -10 9
+4217 mouse -10 10
+4218 mouse -10 9
+4219 mouse -9 10
+4300 joy0 16
+4308 joy0 0
+4600 joy0 16
+4608 joy0 0
+4900 joy0 16
+4908 joy0 0
+5200 joy0 16
+5208 joy0 0
+5500 joy0 16
+5508 joy0 0
+5800 joy0 16
+5808 joy0 0

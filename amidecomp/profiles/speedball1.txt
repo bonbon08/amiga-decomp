@@ -1,0 +1,7 @@
+# Speedball (1 Diskette)
+name Speedball
+disk 4d9f922faf0f4c1d
+input joystick
+players 2
+info Controller oder Pfeiltasten, Strg/Enter: Feuer. Zu zweit: zweiter Controller oder F12.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

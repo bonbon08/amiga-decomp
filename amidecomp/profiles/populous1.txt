@@ -1,0 +1,6 @@
+# Populous (1 Diskette)
+name Populous
+disk c29bf249949e48b6
+input mouse
+info Maus: links Land heben, rechts Land senken.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

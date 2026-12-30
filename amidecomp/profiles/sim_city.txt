@@ -1,0 +1,6 @@
+# SimCity (1 Diskette)
+name SimCity
+disk 72d88d8c906e491e
+input mouse
+info Maus. Nach dem Start fragt das Spiel einen Wert aus der Codeliste des Handbuchs ab.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

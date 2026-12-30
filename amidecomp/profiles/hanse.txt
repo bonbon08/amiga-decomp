@@ -1,0 +1,6 @@
+# Hanse (1 Diskette)
+name Hanse
+disk 2a6592f0d873897b
+input mouse
+info Maus; Namen über die Tastatur, Enter bestätigt.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

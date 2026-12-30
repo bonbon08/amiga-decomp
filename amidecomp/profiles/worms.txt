@@ -1,0 +1,6 @@
+# Worms (3 Disketten)
+name Worms
+disk 1a16cf3fe5aee616
+input mouse
+info Codeabfrage: die drei Ziffern stehen in der Codetabelle, die dem Spiel beilag.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

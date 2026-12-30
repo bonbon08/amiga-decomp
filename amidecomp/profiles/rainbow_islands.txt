@@ -1,0 +1,7 @@
+# Rainbow Islands (1 Diskette)
+name Rainbow Islands
+disk 60f35ca271fcec6b
+input joystick
+players 2
+info F1: ein Spieler, F2: zwei Spieler. Controller oder Pfeiltasten, Strg/Enter: Regenbogen.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

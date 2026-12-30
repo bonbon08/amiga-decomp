@@ -1,0 +1,6 @@
+# Railroad Tycoon (2 Disketten)
+name Railroad Tycoon
+disk ddf585e6dc79929d
+input mouse
+info Maus und Tastatur. Die Antwort auf die Frage nach der Lokomotive steht im Handbuch.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

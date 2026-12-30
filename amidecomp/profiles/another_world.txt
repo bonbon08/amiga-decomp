@@ -1,0 +1,6 @@
+# Another World (2 Disketten)
+name Another World
+disk 7eed98a326222f0f
+input joystick
+info Codeabfrage: die Symbole stehen auf der Codescheibe des Spiels. Pfeile und Strg/Enter wählen aus.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

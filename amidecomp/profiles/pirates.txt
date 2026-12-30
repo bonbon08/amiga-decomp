@@ -1,0 +1,6 @@
+# Pirates! (2 Disketten)
+name Pirates!
+disk 2b8b13303d6909a0
+input joystick
+info Controller oder Pfeiltasten, Strg/Enter: auswählen. Namen über die Tastatur.
+nowide Breitbild ist für dieses Spiel nicht angepasst.

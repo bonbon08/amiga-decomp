@@ -42,6 +42,7 @@ Code that was not reached while playing is run by the interpreter. Further runs 
 | Page | Contents |
 |---|---|
 | [Graphical interface](docs/GUI.en.md) | everything with the mouse: translating, graphics packs, taking disks apart |
+| [Performance display and recordings](docs/RECORDING.en.md) | frames per second, record and replay games without video |
 | [Translating games to C](docs/GAMES.en.md) | translator, controls, network play, several disks, originals, single file, AGA |
 | [Pi, RG350M, Switch](docs/DEVICES.en.md) | building games for Raspberry Pi (32 bit), RG350M and Nintendo Switch |
 | [Mods and saves](docs/MODS.en.md) | using and making mods, exporting and importing saves |

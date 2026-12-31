@@ -124,6 +124,8 @@ If a game wants a disk in DF0, swap it in the F12 menu under "Diskette in DF0" (
 One line per event: `FRAME joy1 BITS`, `FRAME key CODE 1|0`, `FRAME mouse DX DY`, `FRAME disk NUMBER 0`. Fifty frames are one second.
 Joystick bits: 1 up, 2 down, 4 left, 8 right, 16 fire, 32 second button; `joy0` is the mouse port. Key codes are those of the Amiga.
 
+It also works without a script: [record and replay](RECORDING.en.md) what you play.
+
 ## Everything in one file
 
 ```sh

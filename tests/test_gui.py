@@ -185,3 +185,8 @@ def test_analysis_names_folder_and_never_nests(window, disk, tmp_path):
     window.analyse("extract")
     wait(window)
     assert str(window.analysis_dir() / "dateien") in window.status.text()
+
+
+def test_counter_and_recording_are_optional():
+    assert gui.Options(fps=2, record=True).args() == ["--fps", "2", "--rec"]
+    assert not {"--fps", "--rec"} & set(gui.Options().args())

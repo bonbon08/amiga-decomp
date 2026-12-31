@@ -123,6 +123,8 @@ Verlangt ein Spiel eine Diskette in DF0, wechselt man sie im F12-Menü unter „
 Eine Zeile je Ereignis: `BILD joy1 BITS`, `BILD key CODE 1|0`, `BILD mouse DX DY`, `BILD disk NUMMER 0`. Fünfzig Bilder sind eine Sekunde.
 Joystick-Bits: 1 hoch, 2 runter, 4 links, 8 rechts, 16 Feuer, 32 zweiter Knopf; `joy0` ist der Mausanschluss. Tastencodes sind die des Amiga.
 
+Ohne Skript geht es auch: Bewegungen beim Spielen [aufzeichnen und wieder abspielen](RECORDING.md).
+
 ## Alles in einer Datei
 
 ```sh

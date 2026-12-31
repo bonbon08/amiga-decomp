@@ -43,6 +43,8 @@ class Options:
     wide: bool = False
     sky: bool = False
     autofire: int = 0
+    fps: int = 0                                                        # Leistungsanzeige: 1 kurz, 2 ausfuehrlich
+    record: bool = False
 
     def args(self) -> list[str]:
         out = []
@@ -56,6 +58,10 @@ class Options:
             out.append("--smooth-sky")
         if self.autofire:
             out += ["--autofire", str(self.autofire)]
+        if self.fps:
+            out += ["--fps", str(self.fps)]
+        if self.record:
+            out.append("--rec")
         return out
 
 
@@ -342,11 +348,18 @@ class Window(QMainWindow):
         self.wide = QCheckBox("Breitbild")
         self.sky = QCheckBox("Stufenlose Farbverläufe")
         self.use_pack = QCheckBox("Grafikpaket verwenden")
+        self.fps = QComboBox()
+        for i, text in enumerate(("aus", "Bilder je Sekunde", "ausführlich")):
+            self.fps.addItem(text, i)
+        self.record = QCheckBox("Bewegungen aufzeichnen")
+        self.record.setToolTip("Ansehen im Startmenü des Spiels unter „Aufzeichnungen“. Gespeichert werden nur die Eingaben, eine Stunde braucht meist unter einem Megabyte.")
         form = QFormLayout()
         form.addRow("Auflösung:", self.hd)
         form.addRow("Kantenglättung:", self.aa)
         form.addRow("Dauerfeuer:", self.autofire)
+        form.addRow("Leistungsanzeige:", self.fps)
         form.addRow(row(self.wide, self.sky, self.use_pack))
+        form.addRow(self.record)
         self.play_button = button("Spiel starten", self.play)
         self.play_note = hint("Wurden im Spiel mit F12 eigene Bildeinstellungen gespeichert, gehen sie diesen vor.")
         lay.addWidget(group("2. Einstellen und spielen", form, row(self.play_button), self.play_note))
@@ -640,7 +653,8 @@ class Window(QMainWindow):
         self.progress.setVisible(not idle)
 
     def options(self) -> Options:
-        return Options(self.hd.currentData(), self.aa.currentData(), self.wide.isEnabled() and self.wide.isChecked(), self.sky.isChecked(), self.autofire.value())
+        return Options(self.hd.currentData(), self.aa.currentData(), self.wide.isEnabled() and self.wide.isChecked(), self.sky.isChecked(), self.autofire.value(),
+                       self.fps.currentData(), self.record.isChecked())
 
     def with_pack(self) -> bool:
         return self.use_pack.isEnabled() and self.use_pack.isChecked()

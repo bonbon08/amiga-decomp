@@ -25,6 +25,7 @@ typedef struct {
     int fullscreen, aspect, integer, volume, port1, source, autofire, slot;
     int learn;                               /* weiterlernen: Interpretiertes merken und beim naechsten Start einbauen */
     int start;                               /* Startmenue zeigen */
+    int perf, record;                        /* Leistungsanzeige, jedes Spiel aufzeichnen; -1: wie auf der Befehlszeile */
     char address[64];                        /* zuletzt beigetretenes Netzwerkspiel */
     int wide, sky, smooth, scale;            /* -1: wie auf der Befehlszeile */
     char guid[40], pad_name[80], audio[128];
@@ -63,11 +64,12 @@ void input_tap(int code);                     /* Amiga-Taste kurz druecken, fuer
 void input_release(void);                     /* alles loslassen, Gehaltenes bis zum Loslassen ignorieren */
 
 /* Menue */
-enum { DO_NOTHING, DO_CLOSE, DO_RESTART, DO_QUIT, DO_STEP, DO_AUDIO, DO_TONE, DO_WINDOW, DO_MENU, DO_SAVE, DO_LOAD, DO_SOURCE, DO_PLAY, DO_TITLE, DO_NET, DO_CONTINUE, DO_RELOAD };
+enum { DO_NOTHING, DO_CLOSE, DO_RESTART, DO_QUIT, DO_STEP, DO_AUDIO, DO_TONE, DO_WINDOW, DO_MENU, DO_SAVE, DO_LOAD, DO_SOURCE, DO_PLAY, DO_TITLE, DO_NET, DO_CONTINUE, DO_RELOAD, DO_REPLAY };
 extern int menu_open;
 extern int starting;                          /* Startmenue: dahinter spielt sich das Spiel selbst */
 void menu_start(void);                       /* Startmenue zeigen */
 void menu_note(const char *s);
+const char *menu_replay(void);                /* gewaehlte Aufzeichnung */
 const char *menu_variant(void);              /* gewaehlte Reihenfolge der Disketten oder 0 */
 extern int audio_ok;
 void ui_init(SDL_Renderer *r);

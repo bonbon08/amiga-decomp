@@ -104,6 +104,15 @@ static u8 keys[32];
 static int key_r, key_w, key_wait;
 static u8 key_held[128];
 void key_event(int code, int down) { key_held[code & 127] = down != 0; keys[key_w++ & 31] = code | (down ? 0 : 0x80); }
+int keys_get(u8 *v) {
+    memcpy(v, keys, 32); memcpy(v + 32, &key_w, 4); memset(v + 36, 0, 16);
+    for (int c = 0; c < 128; c++) v[36 + c / 8] |= !!key_held[c] << c % 8;
+    return 52;
+}
+void keys_put(const u8 *v) {
+    memcpy(keys, v, 32); memcpy(&key_w, v + 32, 4);
+    for (int c = 0; c < 128; c++) key_held[c] = v[36 + c / 8] >> c % 8 & 1;
+}
 static void key_poll(void) {
     if (key_wait) { key_wait--; return; }
     if (key_r == key_w) return;
@@ -327,6 +336,48 @@ void disks_fresh(int apart) {
     }
     track_key = -1;
     if (!apart) disk_restore();
+}
+u8 *disks_changes(size_t *n) {
+    u8 *out = 0;
+    *n = 0;
+    disk_flush();
+    for (int k = 0; k < n_disks; k++) {
+        char path[1100];
+        int any = 0;
+        for (int t = 0; t < TRACKS; t++) any |= changed[k][t];
+        save_path(k, path, sizeof path);
+        FILE *f = any ? fopen(path, "rb") : 0;
+        if (f) fseek(f, 0, SEEK_END);
+        long size = f ? ftell(f) : 0;
+        u32 len = size > 0 ? size : 0;
+        u8 *more = realloc(out, *n + 4 + len);
+        if (more) {
+            out = more;
+            if (f) rewind(f);
+            if (len && fread(out + *n + 4, 1, len, f) != len) len = 0;
+            memcpy(out + *n, &len, 4);
+            *n += 4 + len;
+        }
+        if (f) fclose(f);
+        if (!more) break;
+    }
+    return out;
+}
+void disks_change(const u8 *d, size_t n) {
+    for (int k = 0; k < n_disks && n >= 4; k++) {
+        char path[1100];
+        u32 len;
+        memcpy(&len, d, 4); d += 4; n -= 4;
+        if (len > n) return;
+        if (len) {
+            save_path(k, path, sizeof path);
+            FILE *f = fopen(path, "wb");
+            if (!f || fwrite(d, len, 1, f) != 1) perror(path);
+            if (f) fclose(f);
+        }
+        d += len; n -= len;
+    }
+    disk_restore();
 }
 int disk_written(void) {
     for (int k = 0; k < n_disks; k++) for (int t = 0; t < TRACKS; t++) if (changed[k][t]) return 1;

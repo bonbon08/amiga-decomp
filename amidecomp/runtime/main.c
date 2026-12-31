@@ -16,9 +16,13 @@
 #include "mods.h"
 #include "recomp.h"
 #include "platform.h"
+#include "record.h"
 int window_main(const char *title, int scale);
 int start_menu = 1, keep_learning = 1;
 const char *demo_state, *demo_input;
+const char *ui_script;
+const char *capture, *replay;           /* in diese Datei aufzeichnen, diese abspielen */
+extern int perf;
 char **self_args;
 
 static void shot(const char *dir, int n) {
@@ -120,6 +124,11 @@ static int run(int argc, char **given) {
         else if (ARG("--autofire")) fire_rate = atoi(argv[++i]);
         else if (ARG("--load-state")) from = argv[++i];
         else if (ARG("--save-state")) to = argv[++i];
+        else if (ARG("--keys")) ui_script = argv[++i];
+        else if (ARG("--capture")) capture = argv[++i];
+        else if (ARG("--replay")) replay = argv[++i];
+        else if (!strcmp(argv[i], "--rec")) rec_auto = 1;
+        else if (ARG("--fps")) { perf = atoi(argv[++i]); if (perf < 0 || perf > 2) perf = 1; }
         else if (ARG("--demo-state")) demo_state = argv[++i];
         else if (ARG("--demo-input")) demo_input = argv[++i];
         else if (!strcmp(argv[i], "--play")) start_menu = 0;
@@ -170,7 +179,7 @@ static int run(int argc, char **given) {
     amiga_boot();
     if (from) { const char *e = state_load(from); if (e) { fprintf(stderr, "%s: %s\n", from, e); return 1; } }
     int rc = 0;
-    if (learn || from) start_menu = 0;
+    if (learn || from || capture || replay) start_menu = 0;
     if (!frames) rc = window_main(disk, scale);
     else if (net_wait || net_to) rc = net_headless(frames, net_wait, net_to, shots, every);
     else {
@@ -181,9 +190,13 @@ static int run(int argc, char **given) {
         int f0 = frame_count;                     /* nach --load-state zaehlt das Eingabeskript weiter */
         u8 stick[2] = {0, 0};                     /* wie im Fenster: Spieler 1 an Anschluss 2 */
         script_seek(f0);
+        if (capture || replay) recomp_base_only(1);
+        const char *no = capture ? rec_start(capture) : replay ? play_start(replay) : 0;
+        if (no) { fprintf(stderr, "%s: %s\n", capture ? capture : replay, no); return 1; }
         for (int f = f0; f < f0 + frames; f++) {
             script_step(f, stick);
             joy[0] = stick[0]; joy[1] = fire_pulse(stick[1], fire_rate);
+            if (!rec_frame()) { frames = f - f0; break; }
             amiga_frame();
             static i16 buf[8192][2];
             int n = audio_take(buf[0], 8192);
@@ -197,6 +210,8 @@ static int run(int argc, char **given) {
             u32 h[11] = {0x46464952, 36 + total * 4, 0x45564157, 0x20746D66, 16, 0x00020001, AUDIO_RATE, AUDIO_RATE * 4, 0x00100004, 0x61746164, total * 4};
             fseek(w, 0, SEEK_SET); fwrite(h, 4, 11, w); fclose(w);
         }
+        rec_stop();
+        if (replay) { printf("%s: %d Bilder\n", play_result(), frames); if (play_differs()) rc = 4; }
         printf("Bilder %d, Pruefsumme %016llx, pc %x, Interpreterschritte %llu, uebersetzte Aufrufe %llu\n", frames,
                (unsigned long long)hash, cpu.pc, (unsigned long long)n_interp, (unsigned long long)n_native);
     }

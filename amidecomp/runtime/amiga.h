@@ -25,6 +25,10 @@ extern u8 joy[4];                            /* Anschluss 1, 2 und die beiden am
 extern u8 mouse_x, mouse_y;
 extern u8 mouse2_x, mouse2_y, mouse2_on;     /* zweite Maus an Anschluss 2 */
 void key_event(int amiga_code, int down);
+int keys_get(u8 *v);                         /* Warteschlange und gehaltene Tasten, fuer die Aufzeichnung; liefert die Laenge */
+void keys_put(const u8 *v);
+u8 *disks_changes(size_t *n);                /* Beschriebenes wie in disketteN.dat, je Diskette Laenge (4 Bytes) und Inhalt */
+void disks_change(const u8 *d, size_t n);    /* nach disks_fresh(1) */
 
 /* In das Programm eingebaute Dateien (amidecomp bundle); Namen beginnen mit "@/" */
 typedef struct { const char *name; const u8 *data, *end; } Embedded;

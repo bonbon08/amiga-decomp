@@ -273,7 +273,7 @@ def add_play_args(s) -> None:
 
 
 def cmd_port(a) -> int:
-    exe = port.port([Path(d) for d in a.adf], Path(a.out), [Path(i) for i in a.input or []], a.frames, a.play)
+    exe = port.port([Path(d) for d in a.adf], Path(a.out), [Path(i) for i in a.input or []], a.frames, a.play, measure=not a.translate)
     print(f"Fertig: {exe} {shlex.join(a.adf)}")
     return 0
 
@@ -416,7 +416,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("-o", "--out", default="out/port")
     s.add_argument("--input", action="append", help="Eingabeskript fuer einen Messlauf (mehrfach moeglich)")
     s.add_argument("--frames", type=int, default=3000, help="Laenge der Messlaeufe in Bildern (50 je Sekunde)")
-    s.add_argument("--play", action="store_true", help="Messlauf im Fenster selbst spielen")
+    how = s.add_mutually_exclusive_group()
+    how.add_argument("--play", action="store_true", help="Messlauf im Fenster selbst spielen")
+    how.add_argument("--translate", action="store_true", help="nicht spielen, nur uebersetzen, was schon gelernt ist")
     s.set_defaults(func=cmd_port)
 
     s = sub.add_parser("flux", help="Rohabtastungen (.scp) in erweitertes ADF umwandeln, mitsamt Kopierschutzspuren")

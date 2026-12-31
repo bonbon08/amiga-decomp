@@ -57,6 +57,8 @@ int nftw(const char *path, int (*f)(const char *, const struct stat *, int, stru
     free(names);
     return rc ? rc : flags & FTW_DEPTH ? f(path, &st, FTW_DP, &w) : 0;
 }
+/* Genau der Bildschirm: Handgeraet oder Fernseher. Beim Wechsel passt SDL ein Fenster mit SDL_WINDOW_RESIZABLE selbst an */
+void platform_window(int *w, int *h) { int tv = appletGetOperationMode() == AppletOperationMode_Console; *w = tv ? 1920 : 1280; *h = tv ? 1080 : 720; }
 unsigned platform_address(void) { return net_up ? gethostid() : 0; }
 int file_replace(const char *from, const char *to) {
     char old[1200];
@@ -72,6 +74,7 @@ int file_replace(const char *from, const char *to) {
 void platform_start(int argc, char **argv) { (void)argc; (void)argv; }
 void platform_end(void) {}
 int platform_again(char **argv) { execv("/proc/self/exe", argv); return 0; }
+void platform_window(int *w, int *h) { (void)w; (void)h; }
 unsigned platform_address(void) { return 0; }
 int file_replace(const char *from, const char *to) { return rename(from, to); }
 #endif

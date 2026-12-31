@@ -87,6 +87,14 @@ class Game:
     def runs(self) -> int:
         return len(list((self.learned / "learn").glob("*.txt")))
 
+    @property
+    def translated(self) -> str:
+        """"" = nur Interpreter, "alt" = es gibt Gelerntes, das noch nicht uebersetzt ist, "ja" = auf dem neuesten Stand"""
+        learned = [p.stat().st_mtime for p in (self.learned / "learn").glob("*.txt") if p.stat().st_size]
+        if not learned or not self.exe.is_file():
+            return ""
+        return "ja" if self.exe.stat().st_mtime >= max(learned) else "alt"
+
     def build_aga(self, out: Path | None = None, target: str = "") -> list[str]:
         learned = ["--learned", self.learned] if self.runs else []
         return amidecomp("aga", *self.disks, "-o", out or self.exe, *learned, *(["--target", target] if target else []))
@@ -106,6 +114,12 @@ class Game:
         demo = port.demo_for(self.disks[0], self.profile)
         script = ["--input", demo[0]] if demo else []
         return [amidecomp("port", *self.disks, "-o", self.folder, "--frames", seconds * 50, *script)]
+
+    def translate(self, seconds: int) -> list[list[str]]:
+        """Ohne neuen Lauf uebersetzen. Uebersetzt wird nur, was einmal gelaufen ist: Ohne jeden Lauf geht ein kurzer ohne Fenster voraus"""
+        if self.aga:
+            return [self.build_aga()]
+        return [amidecomp("port", *self.disks, "-o", self.folder, "--translate")] if self.runs else self.learn_alone(seconds)
 
     def play(self, options: Options, pack: bool = False, dump: Path | None = None) -> list[str]:
         if self.aga:                                                # Disketten und Profil stecken im Programm
@@ -311,10 +325,12 @@ class Window(QMainWindow):
         self.learn_state = hint()
         self.learn_button = button("Spielen und lernen", self.learn_playing, "Öffnet das Spiel im Fenster. Danach wird der gelaufene Code übersetzt.")
         self.alone_button = button("Ohne Fenster lernen", self.learn_alone, "Lässt das Spiel von selbst laufen, bei bekannten Spielen mit deren Eingabeskript.")
+        self.translate_button = button("Übersetzen", self.translate, "Übersetzt sofort alles, was schon gelernt wurde. Gibt es noch keinen Lauf, wird vorher kurz ohne Fenster gelernt.")
         self.seconds = QSpinBox(minimum=10, maximum=3600, value=60, suffix=" s Spielzeit")
         self.seconds.setAccessibleName("Dauer ohne Fenster")
-        lay.addWidget(group("1. Lernen und übersetzen", hint("Spiele möglichst viel vom Spiel und schließe dann sein Fenster. Jeder weitere Lauf ergänzt das Gelernte."),
-                            row(self.learn_button, self.alone_button, self.seconds), self.learn_state))
+        lay.addWidget(group("1. Lernen und übersetzen", hint("Spiele möglichst viel vom Spiel und schließe dann sein Fenster. Danach wird von selbst übersetzt; jeder weitere Lauf ergänzt das Gelernte. "
+                            "„Übersetzen“ holt das nach, etwa nach einem abgebrochenen Lauf."),
+                            row(self.learn_button, self.alone_button, self.seconds), row(self.translate_button), self.learn_state))
 
         self.hd = QComboBox()
         for n in range(1, 7):
@@ -578,7 +594,9 @@ class Window(QMainWindow):
         for w in (*self.disk_buttons, self.disk_list, self.folder_edit, self.folder_button, self.aga_check):
             w.setEnabled(idle)
         n = g.runs if ready else 0
-        self.learn_state.setText(f"Bisherige Läufe: {n}. " + ("Übersetztes Programm vorhanden." if built else "Noch nicht übersetzt."))
+        self.learn_state.setText(f"Bisherige Läufe: {n}. " + {"ja": "<b>Übersetzt</b>, alles Gelernte ist enthalten.", "alt": "<b>Neues gelernt, aber noch nicht übersetzt.</b>",
+                                                                   "": "<b>Noch nicht übersetzt.</b>"}[g.translated if built else ""])
+        self.translate_button.setEnabled(idle and ready)
         self.learn_button.setEnabled(idle and ready)
         self.alone_button.setEnabled(idle and ready and classic)
         self.seconds.setEnabled(idle and ready and classic)
@@ -633,6 +651,9 @@ class Window(QMainWindow):
 
     def learn_alone(self) -> None:
         self.run(self.game.learn_alone(self.seconds.value()), "Lerne und übersetze")
+
+    def translate(self) -> None:
+        self.run(self.game.translate(self.seconds.value()), "Übersetze" if self.game.runs or self.game.aga else "Lerne und übersetze")
 
     def play(self) -> None:
         self.run([self.game.play(self.options(), self.with_pack())], "Spiel läuft")

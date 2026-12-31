@@ -31,7 +31,9 @@ The first time, the program fetches the tools itself into `~/.cache/amidecomp/ge
 
 "Amiga-Taste drücken" in the menu sends F keys, digits and letters to the game: choose with left and right, then confirm. Everything can be remapped.
 
-If the device cannot draw 50 frames per second, the program drops frames instead of slowing the game down. Upscaling and smoothing cost too much on the weak devices.
+If the device cannot draw 50 frames per second, the program drops frames instead of slowing the game down. Upscaling and smoothing cost too much on the weak devices; on the RG350M they are always off and missing from the menu.
+
+In the menu on the Switch, A confirms and B goes back. The picture always fills the screen there, handheld or on a TV; there is no fullscreen setting.
 
 ## Saves
 
@@ -42,4 +44,4 @@ The ZIP file is in `/switch/amidecomp/` on the Switch and in the home folder (`H
 
 - Keep learning only works on the Pi, if `python3` and `gcc` are installed there. On the RG350M and Switch the rest stays with the interpreter.
 - Pi and RG350M were checked with QEMU and the libraries of the device: same pictures and same save states as on the PC. Pi: Bubble Bobble, Dune II, Lemmings, Worms. RG350M: Bubble Bobble, Flashback, Lotus 2, Populous, Turrican 2 AGA. QEMU says nothing about the speed. For the RG350M against OpenDingux 2022-09-22 and the old-kernel firmware of 2020-12-27.
-- Nothing has been tried on real devices yet, and the Switch version has never run at all: it was built, not started. Feedback is welcome.
+- This version has not been tried on real devices yet, and the Switch one was only built. Controls and picture size on the Switch work as in the sister project [gba-decomp](https://github.com/bonbon08/gba-decomp), which runs on a real console. Feedback is welcome.

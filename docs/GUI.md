@@ -20,6 +20,7 @@ unter `~/amidecomp/umgewandelt/` abgelegt.
 
 - Jedes Spiel bekommt einen Ordner unter `~/amidecomp/`, änderbar im Feld „Ordner“. Wer dort den bisherigen Ausgabeordner von `amidecomp port` wählt, lernt darin weiter.
 - Ergebnisse von „Diskette zerlegen“ liegen in `ORDNER/zerlegt/DISKETTE/`; der Pfad steht nach jedem Lauf unten, „Ordner öffnen“ führt hin. Bei gepackten Spielen werden Bilder und Klänge aus dem laufenden Spiel mitgeschnitten.
+- „Übersetzen“ übersetzt ohne neuen Lauf alles bisher Gelernte, etwa nach einem Abbruch. Ohne jeden Lauf lernt es vorher kurz ohne Fenster. Nach dem Lernen geschieht das Übersetzen von selbst.
 - Unten steht das Protokoll mit den ausgeführten Befehlen. „Abbrechen“ beendet auch Spiel und Compiler.
 - **Beim Lernen das Spielfenster schließen, nicht „Abbrechen“ drücken**, sonst geht der Lauf verloren.
 - „Ohne Fenster lernen“ benutzt bei bekannten Spielen deren Eingabeskript.

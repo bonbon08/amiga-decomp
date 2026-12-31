@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from amidecomp import cli, gui
 from mkadf import Builder
+from test_features import boot_disk
 
 
 @pytest.fixture
@@ -89,6 +90,28 @@ def test_disk_and_extract(window, disk):
     out = window.analysis_dir() / "dateien" / "files" / "ordner" / "text"
     assert out.read_bytes() == b"Hallo Amiga"
     assert "fertig" in window.status.text() and window.learn_button.isEnabled()
+
+
+def test_translate_button(window, tmp_path):
+    window.add_disks([boot_disk(tmp_path / "mein spiel (1990).adf")])
+    window.seconds.setMinimum(1)
+    window.seconds.setValue(1)
+    assert "Noch nicht übersetzt" in window.learn_state.text() and window.translate_button.isEnabled() and not window.play_button.isEnabled()
+    window.translate()                                               # ohne Lauf: lernt vorher kurz
+    assert not window.translate_button.isEnabled()
+    wait(window, 120)
+    assert "<b>Übersetzt</b>" in window.learn_state.text() and window.play_button.isEnabled(), window.log.toPlainText()
+    learn = window.game.folder / "learn" / "000.txt"
+    later = window.game.exe.stat().st_mtime + 0.5                    # Lauf, nach dem abgebrochen wurde
+    os.utime(learn, (later, later))
+    window.refresh()
+    assert "noch nicht übersetzt" in window.learn_state.text() and window.play_button.isEnabled()
+    time.sleep(0.6)
+    window.translate()
+    wait(window, 120)
+    assert "<b>Übersetzt</b>" in window.learn_state.text() and window.game.runs == 1, window.log.toPlainText()
+    window.aga_check.setChecked(True)
+    assert "aga" in window.game.translate(1)[0]
 
 
 def test_bad_disk_and_failure(window, tmp_path):

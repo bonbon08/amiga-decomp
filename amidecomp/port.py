@@ -288,7 +288,7 @@ def build(exe: Path, layers: list[recomp.Layer], embed: str | None = None, sdl_c
     tmp = exe.with_name(f".{exe.name}.{os.getpid()}")       # ein laufendes Spiel nicht ueberschreiben
     dynamic = [f"-Wl,--dynamic-list={names}"]
     if target:
-        r = subprocess.run([*target.cc, "-s", "-o", str(tmp), *map(str, objs), *target.libs, *(dynamic if "-DNO_LEARN=1" not in target.cflags else [])], capture_output=True, text=True)
+        r = subprocess.run([*target.cc, "-s", "-o", str(tmp), *map(str, objs), *target.libs, *(dynamic if "-DNO_LEARN=1" not in target.cflags else [])], capture_output=True, text=True, env={**os.environ, **target.env})
         if r.returncode:
             raise PortError(f"{target.name}: {r.stderr[-3000:]}")
         target.finish(tmp, exe, title)
@@ -299,8 +299,8 @@ def build(exe: Path, layers: list[recomp.Layer], embed: str | None = None, sdl_c
     return tr
 
 
-def port(disks: list[Path], out: Path, inputs: list[Path], frames: int, play: bool, log=print) -> Path:
-    """Messlaeufe mit dem Interpreter, danach Uebersetzung. Weitere Aufrufe ergaenzen das Gelernte."""
+def port(disks: list[Path], out: Path, inputs: list[Path], frames: int, play: bool, log=print, measure: bool = True) -> Path:
+    """Messlaeufe mit dem Interpreter, danach Uebersetzung. Weitere Aufrufe ergaenzen das Gelernte. measure=False: nur uebersetzen, was schon bekannt ist"""
     out.mkdir(parents=True, exist_ok=True)
     learn = out / "learn"
     learn.mkdir(exist_ok=True)
@@ -309,6 +309,13 @@ def port(disks: list[Path], out: Path, inputs: list[Path], frames: int, play: bo
     def layers() -> list[recomp.Layer]:
         return learned_layers(learn, log)
 
+    def translate() -> Path:
+        tr = build(exe, layers())
+        log(f"{tr.count} Befehle in {len(tr.chunks)} C-Funktionen uebersetzt, {tr.skipped} bleiben beim Interpreter")
+        return exe
+
+    if not measure:
+        return translate()
     build(exe, layers())
     found = profile_for(disks[0])
     if found:
@@ -333,6 +340,4 @@ def port(disks: list[Path], out: Path, inputs: list[Path], frames: int, play: bo
             log(text.strip())
             if code:
                 raise PortError(f"Messlauf mit Rueckgabewert {code} beendet")
-    tr = build(exe, layers())
-    log(f"{tr.count} Befehle in {len(tr.chunks)} C-Funktionen uebersetzt, {tr.skipped} bleiben beim Interpreter")
-    return exe
+    return translate()

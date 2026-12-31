@@ -64,6 +64,10 @@ static SDL_FRect picture(SDL_Renderer *r, int tw, int th) {
     return (SDL_FRect){(int)((w - pw) / 2), (int)((h - ph) / 2), pw, ph};
 }
 static void apply_window(SDL_Window *w) {
+#ifdef __SWITCH__                               /* fuellt immer den Bildschirm; SDLs Vollbild zeigt dort nur einen Ausschnitt */
+    (void)w;
+    return;
+#endif
     if (SDL_SetWindowFullscreen(w, set.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0)) fprintf(stderr, "Vollbild: %s\n", SDL_GetError());
 }
 /* Meldung unten im Bild */
@@ -157,19 +161,28 @@ int window_main(const char *disk, int scale) {
 #ifdef SDL_HINT_APP_NAME
     SDL_SetHint(SDL_HINT_APP_NAME, "amidecomp");
 #endif
+#ifdef __SWITCH__
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+#endif
     if (SDL_Init(SDL_INIT_VIDEO)) { SDL_Log("%s", SDL_GetError()); return 1; }
     if (SDL_InitSubSystem(SDL_INIT_AUDIO)) fprintf(stderr, "Ton: %s\n", SDL_GetError());
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)) fprintf(stderr, "Controller: %s\n", SDL_GetError());
     settings_load();
+    pads_start();
     if (set.scale >= 0 || set.wide >= 0) {
 #define SAVED(f, now) (set.f >= 0 ? set.f : now)
         int s = rm_has_pack() ? rm_scale : SAVED(scale, rm_scale);
         rm_set(s, SAVED(wide, rm_wide) && rm_has_profile(), SAVED(sky, rm_sky), SAVED(smooth, rm_smooth));
     }
+#ifdef HANDHELD                                 /* Vergroessern und Glaetten schafft das Geraet nicht; den Bildschirm fuellt der Grafikchip */
+    if (!rm_has_pack()) rm_set(rm_wide || rm_sky, rm_wide, rm_sky, 0);
+#endif
     const char *name = strrchr(disk, '/');
     char title[300];
     snprintf(title, sizeof title, "%s - " MENU_KEY ": Einstellungen", *game.name ? game.name : name ? name + 1 : disk);
-    SDL_Window *w = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, (rm_wide ? 1152 : FB_W) * scale, (rm_wide ? 648 : FB_H * 2) * scale, SDL_WINDOW_RESIZABLE);
+    int across = (rm_wide ? 1152 : FB_W) * scale, down = (rm_wide ? 648 : FB_H * 2) * scale;
+    platform_window(&across, &down);
+    SDL_Window *w = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, across, down, SDL_WINDOW_RESIZABLE);
     SDL_Renderer *r = w ? SDL_CreateRenderer(w, -1, 0) : 0;
     if (!r) { SDL_Log("%s", SDL_GetError()); return 1; }
     ui_init(r);
@@ -311,7 +324,9 @@ int window_main(const char *disk, int scale) {
         else if (amiga_dark() && shown > 150) ui_banner(r, "Lädt ...");
         else if (shown < 500 && *game.info) ui_banner(r, game.info);
         else if (shown < 400) ui_banner(r,
-#if defined(HANDHELD) || defined(__SWITCH__)
+#ifdef __SWITCH__
+            "Kreuz: bewegen · B: Feuer · " MENU_KEY ": Menü, dort auch Amiga-Tasten und Speichern"
+#elif defined(HANDHELD)
             "Kreuz: bewegen · A: Feuer · " MENU_KEY ": Menü, dort auch Amiga-Tasten und Speichern"
 #else
             "Pfeile: bewegen · Strg oder Enter: Feuer · Leertaste · F5/F9: Stand sichern/laden · F11: Vollbild · F12: Einstellungen"

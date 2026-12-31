@@ -93,12 +93,17 @@ static int hidden(int i) {
     if (page == PAGE_NET) return i >= N_GAME + n_games && i < N_BACK;
     if (page == PAGE_LOBBY) return i == L_START && net_state != NET_HOSTING;
     if (page != PAGE_MAIN) return 0;
-    if (starting) return i == M_TAP || i == M_H4 || (i >= M_DISK && i != M_START && i != M_LEARN);
-    if (playing() && (i == M_DISK || i == M_SLOT || i == M_SAVE || i == M_LOAD || i == M_MOUSE || i == M_PORT || i == M_PLAYERS || i == M_WHO || i == M_WIDE || (i == M_RESTART && net_seat))) return 1;
-    
+    if (!starting && playing() && (i == M_DISK || i == M_SLOT || i == M_SAVE || i == M_LOAD || i == M_MOUSE || i == M_PORT || i == M_PLAYERS || i == M_WHO || i == M_WIDE || (i == M_RESTART && net_seat))) return 1;
 #ifdef NO_LEARN
     if (i == M_LEARN) return 1;
 #endif
+#ifdef __SWITCH__
+    if (i == M_FULL) return 1;
+#endif
+#ifdef HANDHELD
+    if (i == M_FULL || i == M_HD || i == M_SMOOTH) return 1;     /* siehe window_main */
+#endif
+    if (starting) return i == M_TAP || i == M_H4 || (i >= M_DISK && i != M_START && i != M_LEARN);
     return i == M_DISK && (disk_count() < 2 || game.auto_disk || dos_on);
 }
 static int actions(void) { return page == PAGE_KEYS2 ? A_STICK : page == PAGE_WHO ? DEVICES : A_N; }      /* Zeilen vor "Standard" und "Zurueck" */
@@ -231,6 +236,9 @@ static int change(int i, int d) {
         break; }
     default: return DO_NOTHING;
     }
+#ifdef HANDHELD
+    if (!rm_has_pack()) scale = wide || sky, smooth = 0;
+#endif
     if (rm_has_pack() && scale != rm_scale) { snprintf(note, sizeof note, "Mit diesem Grafikpaket nicht möglich."); return DO_NOTHING; }
     rm_set(scale, wide, sky, smooth);
     set.wide = rm_wide; set.sky = rm_sky; set.smooth = rm_smooth; set.scale = rm_scale;

@@ -31,7 +31,9 @@ Die Werkzeuge holt das Programm beim ersten Mal selbst nach `~/.cache/amidecomp/
 
 F-Tasten, Ziffern und Buchstaben schickt im Menü „Amiga-Taste drücken“ ans Spiel: mit links und rechts wählen, dann bestätigen. Alles lässt sich umbelegen.
 
-Schafft das Gerät keine 50 Bilder je Sekunde, lässt das Programm Bilder aus, statt das Spiel zu bremsen. Vergrößerung und Kantenglättung sind für die schwachen Geräte zu teuer.
+Schafft das Gerät keine 50 Bilder je Sekunde, lässt das Programm Bilder aus, statt das Spiel zu bremsen. Vergrößerung und Kantenglättung sind für die schwachen Geräte zu teuer; auf dem RG350M sind sie immer aus und fehlen im Menü.
+
+Im Menü der Switch bestätigt A, und B geht zurück. Das Bild füllt dort immer den Bildschirm, in der Hand wie am Fernseher; „Vollbild“ gibt es nicht.
 
 ## Spielstände
 
@@ -42,4 +44,4 @@ Die ZIP-Datei liegt auf der Switch unter `/switch/amidecomp/`, auf dem RG350M im
 
 - Weiterlernen geht nur auf dem Pi, wenn dort `python3` und `gcc` installiert sind. Auf RG350M und Switch bleibt der Rest beim Interpreter.
 - Geprüft sind Pi und RG350M mit QEMU und den Bibliotheken des Geräts: gleiche Bilder, gleiche Speicherstände wie am PC. Pi: Bubble Bobble, Dune II, Lemmings, Worms. RG350M: Bubble Bobble, Flashback, Lotus 2, Populous, Turrican 2 AGA. Das Tempo sagt QEMU nicht voraus. Beim RG350M gegen OpenDingux 2022-09-22 und die Firmware mit altem Kern von 2020-12-27.
-- Auf echten Geräten ist noch nichts ausprobiert, die Switch-Fassung lief bisher überhaupt nicht: gebaut, aber nicht gestartet. Rückmeldungen sind willkommen.
+- Auf echten Geräten ist diese Fassung noch nicht ausprobiert, die für die Switch nur gebaut. Steuerung und Bildgröße der Switch arbeiten wie im Schwesterprojekt [gba-decomp](https://github.com/bonbon08/gba-decomp), das auf einer echten Konsole läuft. Rückmeldungen sind willkommen.

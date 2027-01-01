@@ -395,7 +395,13 @@ int window_main(const char *disk, int scale) {
 #endif
             );
         if (hurry) ui_replay(r, loops);        /* Bildschirmfotos vor dem Umschalten */
+#ifndef HANDHELD
+        perf_lap(PERF_OUTPUT);
         SDL_RenderPresent(r);
+        perf_lap(PERF_SHOW);
+#else
+        SDL_RenderPresent(r);
+#endif
         }
         perf_lap(PERF_OUTPUT);
         perf_loop(frame_count, seen, n_interp);

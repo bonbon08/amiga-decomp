@@ -63,7 +63,7 @@ void ui_banner(SDL_Renderer *r, const char *s) {
 }
 
 /* -- Inhalt ------------------------------------------------------------ */
-enum { M_RESUME, M_H1, M_FULL, M_ASPECT, M_INTEGER, M_WIDE, M_HD, M_SMOOTH, M_SKY, M_PERF, M_H2, M_VOLUME, M_AUDIO, M_TONE,
+enum { M_RESUME, M_H1, M_FULL, M_VSYNC, M_ASPECT, M_INTEGER, M_WIDE, M_HD, M_SMOOTH, M_SKY, M_PERF, M_H2, M_VOLUME, M_AUDIO, M_TONE,
        M_H3, M_SOURCE, M_MOUSE, M_PLAYERS, M_WHO, M_KEYS, M_KEYS2, M_PAD, M_PORT, M_AUTO, M_TAP, M_H4, M_DISK, M_SLOT, M_SAVE, M_LOAD, M_RESTART, M_REC, M_START, M_LEARN, M_TITLE, M_QUIT, M_N };
 enum { S_CONTINUE, S_PLAY, S_VARIANT, S_LOAD, S_SAVES, S_REC, S_MODS, S_NET, S_SETUP, S_QUIT, S_N };
 #define GAMES 4
@@ -79,7 +79,7 @@ static int n_found, found_at, mods_changed;
 static NetGame games[GAMES];
 static int n_games, typing, variant, can_continue;
 const char *menu_variant(void) { return game.n_variants ? game.variant[variant].order : 0; }
-static const char *label[M_N] = {"Weiterspielen", "Bild", "Vollbild", "Seitenverhältnis", "Nur ganze Vielfache", "Breitbild (mehr Level)", "Auflösung",
+static const char *label[M_N] = {"Weiterspielen", "Bild", "Vollbild", "VSync", "Seitenverhältnis", "Nur ganze Vielfache", "Breitbild (mehr Level)", "Auflösung",
     "Kanten glätten", "Himmel glätten", "Leistungsanzeige", "Ton", "Lautstärke", "Ausgabegerät", "Testton abspielen", "Steuerung", "Eingabe", "Richtungen steuern", "Spieler gleichzeitig", "Geräte verteilen",
     "Tastatur belegen", "Zweite Tastaturbelegung", "Controller belegen", "Joystick-Anschluss", "Dauerfeuer", "Amiga-Taste drücken", "Spiel", "Diskette in DF0", "Speicherplatz", "Stand speichern", "Stand laden", "Neu starten", "Bewegungen aufzeichnen", "Startmenü beim Start", "Weiterlernen", "Zum Startmenü", "Beenden"};
 /* Amiga-Tasten fuer Geraete ohne Tastatur */
@@ -105,10 +105,10 @@ static int hidden(int i) {
     if (i == M_LEARN) return 1;
 #endif
 #ifdef __SWITCH__
-    if (i == M_FULL) return 1;
+    if (i == M_FULL || i == M_VSYNC) return 1;
 #endif
 #ifdef HANDHELD
-    if (i == M_FULL || i == M_HD || i == M_SMOOTH) return 1;     /* siehe window_main */
+    if (i == M_FULL || i == M_VSYNC || i == M_HD || i == M_SMOOTH) return 1;     /* siehe window_main */
 #endif
     if (play_on() && (i == M_SLOT || i == M_SAVE || i == M_LOAD || i == M_REC || i == M_DISK || i == M_TAP || i == M_WIDE)) return 1;       /* die Wiedergabe gibt alles vor */
     if (starting) return i == M_TAP || i == M_H4 || (i >= M_DISK && i != M_REC && i != M_START && i != M_LEARN);
@@ -147,6 +147,7 @@ static void value(int i, char *o, int n) {
     case M_PERF: snprintf(o, n, "%s", perf_names[perf]); break;
     case M_REC: if (rec_on()) { char t[20]; rec_clock(rec_now(), t, sizeof t); snprintf(o, n, "An, läuft: %s", t); } else snprintf(o, n, "%s", rec_auto ? yes : no); break;
     case M_START: snprintf(o, n, "%s", set.start ? yes : no); break;
+    case M_VSYNC: snprintf(o, n, "%s", set.vsync ? yes : no); break;
     case M_FULL: snprintf(o, n, "%s", set.fullscreen ? yes : no); break;
     case M_ASPECT: snprintf(o, n, "%s", aspect[set.aspect]); break;
     case M_INTEGER: snprintf(o, n, "%s", set.integer ? yes : no); break;
@@ -214,6 +215,7 @@ static int change(int i, int d) {
         return DO_NOTHING;
     case M_START: set.start ^= 1; return DO_NOTHING;
     case M_LEARN: set.learn ^= 1; menu_note("Gilt ab dem nächsten Start."); return DO_NOTHING;
+    case M_VSYNC: set.vsync ^= 1; break;
     case M_FULL: set.fullscreen ^= 1; return DO_WINDOW;
     case M_ASPECT: set.aspect = (set.aspect + d + ASPECT_N) % ASPECT_N; return DO_NOTHING;
     case M_INTEGER: set.integer ^= 1; return DO_NOTHING;

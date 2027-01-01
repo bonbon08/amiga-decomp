@@ -113,7 +113,7 @@ static void config_path(char *out, int max) {
 }
 static int old_source, old_port1;            /* spielunabhaengig; gelten fuer Spiele ohne eigene Zeile */
 static struct { const char *name; int *v, lo, hi; } numbers[] = {
-    {"vollbild", &set.fullscreen, 0, 1}, {"seitenverhaeltnis", &set.aspect, 0, ASPECT_N - 1}, {"ganzzahlig", &set.integer, 0, 1},
+    {"vollbild", &set.fullscreen, 0, 1}, {"vsync", &set.vsync, 0, 1}, {"seitenverhaeltnis", &set.aspect, 0, ASPECT_N - 1}, {"ganzzahlig", &set.integer, 0, 1},
     {"lautstaerke", &set.volume, 0, 100}, {"port1", &old_port1, 0, 1}, {"eingabe", &old_source, 0, 2}, {"breitbild", &set.wide, -1, 1},
     {"verlauf", &set.sky, -1, 1}, {"glaetten", &set.smooth, -1, 16}, {"dauerfeuer", &set.autofire, 0, 3}, {"platz", &set.slot, 1, SLOTS}, {"hd", &set.scale, -1, 4}, {"startmenue", &set.start, 0, 1}, {"leistungsanzeige", &set.perf, -1, 2}, {"aufzeichnen", &set.record, -1, 1}, {"weiterlernen", &set.learn, 0, 1}};
 /* Steuerung je Spiel: "spiel <Kennung> eingabe port1 spieler maus geraete..."; Zeilen anderer Spiele bleiben stehen */
@@ -139,7 +139,7 @@ static void game_defaults(void) {
 }
 void settings_load(void) {
     char path[512], line[300], a[40], guid[40];
-    set = (Settings){.volume = 100, .slot = 1, .start = 1, .perf = -1, .record = -1, .learn = 1, .wide = -1, .sky = -1, .smooth = -1, .scale = -1};
+    set = (Settings){.volume = 100, .vsync = 1, .slot = 1, .start = 1, .perf = -1, .record = -1, .learn = 1, .wide = -1, .sky = -1, .smooth = -1, .scale = -1};
     keys_default();
     keys2_default();
     n_others = old_source = old_port1 = 0;
